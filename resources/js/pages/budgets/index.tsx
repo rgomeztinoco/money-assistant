@@ -1,24 +1,46 @@
-import { Progress } from '@base-ui/react/progress';
 import { Head, Link } from '@inertiajs/react';
 import { addMonths, format, parseISO } from 'date-fns';
-import { ChevronLeft, ChevronRight, Pencil, Plus, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import {
+    ChevronLeft,
+    ChevronRight,
+    MoreHorizontal,
+    Plus,
+    Wallet,
+} from 'lucide-react';
+import { useRef, useState } from 'react';
 import type { CategoryPickerOption } from '@/components/category-picker';
 import { CurrencyFilter } from '@/components/currency-filter';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card } from '@/components/ui/card';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuGroup,
+    DropdownMenuItem,
+    DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import {
     Empty,
     EmptyDescription,
     EmptyHeader,
+    EmptyMedia,
     EmptyTitle,
 } from '@/components/ui/empty';
+import {
+    Table,
+    TableBody,
+    TableCell,
+    TableHead,
+    TableHeader,
+    TableRow,
+} from '@/components/ui/table';
 import { formatMinorUnits } from '@/lib/format-minor-units';
 import { cn } from '@/lib/utils';
 import { index as budgetsIndex } from '@/routes/budgets';
 import { index as categoriesIndex } from '@/routes/categories';
 import type { Currency } from '@/types';
+import { BudgetDetails } from './budget-details';
 import { BudgetEditor, RemoveBudgetDialog } from './budget-editor';
 
 export type Budget = {
@@ -30,7 +52,7 @@ export type Budget = {
     weekly_actuals_minor: string[];
 };
 
-type Week = { date_from: string; date_to: string };
+export type Week = { date_from: string; date_to: string };
 
 type BudgetsProps = {
     month: string;
@@ -41,136 +63,87 @@ type BudgetsProps = {
     category_options: CategoryPickerOption[];
 };
 
-function formatWeek(week: Week): string {
-    const end = format(parseISO(week.date_to), 'd MMM');
-
-    return week.date_from === week.date_to
-        ? end
-        : `${format(parseISO(week.date_from), 'd')}–${end}`;
-}
-
-function BudgetProgress({
+function BudgetRow({
     budget,
     currency,
-    weeks,
+    selected,
+    onSelect,
     onEdit,
     onRemove,
 }: {
     budget: Budget;
     currency: Currency;
-    weeks: Week[];
+    selected: boolean;
+    onSelect: () => void;
     onEdit: () => void;
     onRemove: () => void;
 }) {
-    const actual = BigInt(budget.actual_minor);
-    const limit = BigInt(budget.limit_minor);
-    const overLimit = actual > limit;
-    const percentSpent = Number((actual * 1000n) / limit) / 10;
-    const monthlyAmounts = [
-        { label: 'Limit', amount: budget.limit_minor },
-        { label: 'Net spent', amount: budget.actual_minor },
-        { label: 'Remaining', amount: budget.remaining_minor },
-    ];
+    const spent = formatMinorUnits(budget.actual_minor, currency);
+    const limit = formatMinorUnits(budget.limit_minor, currency);
 
     return (
-        <li className="px-4 py-4 sm:px-5" data-test="budget-row">
-            <div className="mb-3 flex items-center justify-between gap-2">
-                <div className="flex min-w-0 flex-wrap items-center gap-2">
-                    <h2 className="type-section-title wrap-anywhere">
-                        {budget.category.path}
-                    </h2>
-                    {budget.category.archived && (
-                        <Badge variant="outline">Archived</Badge>
-                    )}
-                </div>
-                <div className="flex shrink-0 items-center gap-1">
-                    <Button
-                        type="button"
-                        size="icon"
-                        className="size-8"
-                        variant="ghost"
-                        aria-label={`Edit limit for ${budget.category.path}`}
-                        title="Edit limit"
-                        onClick={onEdit}
-                    >
-                        <Pencil />
-                    </Button>
-                    <Button
-                        type="button"
-                        size="icon"
-                        className="size-8"
-                        variant="ghost"
-                        aria-label={`Remove limit for ${budget.category.path}`}
-                        title="Remove limit"
-                        onClick={onRemove}
-                    >
-                        <Trash2 />
-                    </Button>
-                </div>
-            </div>
-
-            <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)] xl:gap-6">
-                <section aria-label="Monthly progress" className="min-w-0">
-                    <h3 className="type-body font-medium">Monthly progress</h3>
-                    <dl className="mt-2 grid grid-cols-3 gap-3">
-                        {monthlyAmounts.map(({ label, amount }) => (
-                            <div key={label} className="min-w-0">
-                                <dt className="type-meta">{label}</dt>
-                                <dd
-                                    className={cn(
-                                        'type-body font-semibold wrap-anywhere tabular-nums',
-                                        label === 'Remaining' &&
-                                            overLimit &&
-                                            'text-destructive',
-                                    )}
-                                >
-                                    {formatMinorUnits(amount, currency)}
-                                </dd>
-                            </div>
-                        ))}
-                    </dl>
-                    <Progress.Root
-                        value={percentSpent}
-                        aria-label={`Monthly limit used for ${budget.category.path}`}
-                        aria-valuetext={`${formatMinorUnits(budget.actual_minor, currency)} of ${formatMinorUnits(budget.limit_minor, currency)}`}
-                        className="mt-3"
-                    >
-                        <Progress.Track className="h-1.5 overflow-hidden rounded-full bg-muted">
-                            <Progress.Indicator
-                                className={cn(
-                                    'rounded-full bg-primary',
-                                    overLimit && 'bg-destructive',
-                                )}
-                            />
-                        </Progress.Track>
-                    </Progress.Root>
-                </section>
-
-                <section
-                    aria-label="Weekly net spending"
-                    className="min-w-0 border-t pt-3 xl:border-t-0 xl:border-l xl:pt-0 xl:pl-6"
+        <TableRow
+            data-test="budget-row"
+            data-state={selected ? 'selected' : undefined}
+        >
+            <TableCell className="whitespace-normal">
+                <button
+                    type="button"
+                    className="block w-full text-left font-medium wrap-anywhere underline-offset-4 hover:underline"
+                    aria-pressed={selected}
+                    aria-label={`Show weekly spending for ${budget.category.path}`}
+                    onClick={onSelect}
                 >
-                    <h3 className="type-body font-medium">
-                        Weekly net spending
-                    </h3>
-                    <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-2 sm:grid-cols-3 lg:grid-cols-6 xl:grid-cols-3">
-                        {weeks.map((week, index) => (
-                            <div key={week.date_from} className="min-w-0">
-                                <dt className="type-meta">
-                                    {formatWeek(week)}
-                                </dt>
-                                <dd className="type-body wrap-anywhere tabular-nums">
-                                    {formatMinorUnits(
-                                        budget.weekly_actuals_minor[index],
-                                        currency,
-                                    )}
-                                </dd>
-                            </div>
-                        ))}
-                    </dl>
-                </section>
-            </div>
-        </li>
+                    {budget.category.path}
+                </button>
+                {budget.category.archived && (
+                    <Badge variant="outline">Archived</Badge>
+                )}
+                <div className="type-meta wrap-anywhere tabular-nums sm:hidden">
+                    {spent} of {limit}
+                </div>
+            </TableCell>
+            <TableCell className="hidden text-right wrap-anywhere whitespace-normal tabular-nums sm:table-cell">
+                {limit}
+            </TableCell>
+            <TableCell className="hidden text-right wrap-anywhere whitespace-normal tabular-nums sm:table-cell">
+                {spent}
+            </TableCell>
+            <TableCell
+                className={cn(
+                    'text-right font-medium wrap-anywhere whitespace-normal tabular-nums',
+                    BigInt(budget.remaining_minor) < 0n && 'text-destructive',
+                )}
+            >
+                {formatMinorUnits(budget.remaining_minor, currency)}
+            </TableCell>
+            <TableCell className="text-right">
+                <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                        <Button
+                            variant="ghost"
+                            size="icon"
+                            aria-label={`Actions for ${budget.category.path}`}
+                        >
+                            <MoreHorizontal />
+                        </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                        <DropdownMenuGroup>
+                            <DropdownMenuItem onSelect={onEdit}>
+                                Edit limit
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                                variant="destructive"
+                                onSelect={onRemove}
+                            >
+                                Remove limit
+                            </DropdownMenuItem>
+                        </DropdownMenuGroup>
+                    </DropdownMenuContent>
+                </DropdownMenu>
+            </TableCell>
+        </TableRow>
     );
 }
 
@@ -184,125 +157,198 @@ export default function Budgets({
 }: BudgetsProps) {
     const [editing, setEditing] = useState<Budget | 'new' | null>(null);
     const [removing, setRemoving] = useState<Budget | null>(null);
+    const [selectedId, setSelectedId] = useState<number | null>(null);
+    const selected = budgets.find(({ id }) => id === selectedId) ?? budgets[0];
+    const details = useRef<HTMLElement>(null);
     const selectedMonth = parseISO(`${month}-01`);
     const monthLabel = format(selectedMonth, 'MMMM yyyy');
     const monthHref = (month: string) =>
         budgetsIndex.url({ query: { month, currency } });
 
+    const adjacentMonthHref = (offset: -1 | 1) =>
+        monthHref(format(addMonths(selectedMonth, offset), 'yyyy-MM'));
+
     return (
         <>
             <Head title="Budgets" />
-            <main className="flex min-h-0 flex-1 flex-col gap-4 p-4 md:p-6 xl:overflow-hidden">
-                <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-3">
-                    <div className="flex flex-wrap items-center gap-2">
-                        <div className="flex items-center gap-1">
-                            {month > '0001-01' && (
-                                <Button
-                                    asChild
-                                    variant="ghost"
-                                    size="icon"
-                                    className="size-8"
-                                >
-                                    <Link
-                                        href={monthHref(
-                                            format(
-                                                addMonths(selectedMonth, -1),
-                                                'yyyy-MM',
-                                            ),
-                                        )}
-                                        aria-label="Previous month"
-                                    >
-                                        <ChevronLeft />
-                                    </Link>
-                                </Button>
-                            )}
-                            <h1 className="min-w-32 text-center type-section-title tabular-nums">
-                                {monthLabel}
-                            </h1>
-                            {month < '9999-12' && (
-                                <Button
-                                    asChild
-                                    variant="ghost"
-                                    size="icon"
-                                    className="size-8"
-                                >
-                                    <Link
-                                        href={monthHref(
-                                            format(
-                                                addMonths(selectedMonth, 1),
-                                                'yyyy-MM',
-                                            ),
-                                        )}
-                                        aria-label="Next month"
-                                    >
-                                        <ChevronRight />
-                                    </Link>
-                                </Button>
-                            )}
-                        </div>
-                        {month !== current_month && (
-                            <Button asChild size="sm" variant="outline">
-                                <Link href={monthHref(current_month)}>
-                                    This month
-                                </Link>
-                            </Button>
-                        )}
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2 sm:gap-4">
-                        <CurrencyFilter
-                            value={currency}
-                            options={[
-                                { value: 'PEN', label: 'PEN' },
-                                { value: 'USD', label: 'USD' },
-                            ]}
-                            href={(nextCurrency) =>
-                                budgetsIndex.url({
-                                    query: { month, currency: nextCurrency },
-                                })
-                            }
-                        />
-                        <Button
-                            size="sm"
-                            disabled={category_options.length === 0}
-                            onClick={() => setEditing('new')}
-                        >
-                            <Plus /> Add limit
-                        </Button>
-                    </div>
-                </div>
-
-                <Card className="min-h-0 gap-0 py-0 xl:overflow-auto">
-                    {budgets.length > 0 ? (
-                        <ul className="divide-y" aria-label="Category budgets">
-                            {budgets.map((budget) => (
-                                <BudgetProgress
-                                    key={budget.id}
-                                    budget={budget}
-                                    currency={currency}
-                                    weeks={weeks}
-                                    onEdit={() => setEditing(budget)}
-                                    onRemove={() => setRemoving(budget)}
-                                />
-                            ))}
-                        </ul>
-                    ) : (
-                        <Empty>
-                            <EmptyHeader>
-                                <EmptyTitle>
-                                    No limits for {monthLabel} in {currency}
-                                </EmptyTitle>
-                                {category_options.length === 0 && (
-                                    <EmptyDescription>
-                                        <Link href={categoriesIndex()}>
-                                            Create a Category
-                                        </Link>{' '}
-                                        to add a limit.
-                                    </EmptyDescription>
-                                )}
-                            </EmptyHeader>
-                        </Empty>
+            <main className="flex min-h-0 flex-1 flex-col gap-5 p-4 md:p-6 xl:overflow-hidden">
+                <header className="flex shrink-0 items-center justify-between gap-4">
+                    <h1 className="type-page-title">Budgets</h1>
+                    <Button
+                        disabled={category_options.length === 0}
+                        onClick={() => setEditing('new')}
+                    >
+                        <Plus data-icon="inline-start" /> Add limit
+                    </Button>
+                </header>
+                <div
+                    className={cn(
+                        'grid min-h-0 min-w-0 flex-1 gap-4 xl:grid-rows-[minmax(0,1fr)]',
+                        selected && 'xl:grid-cols-[minmax(0,1fr)_22rem]',
                     )}
-                </Card>
+                >
+                    <Card className="min-h-0 min-w-0 gap-3 overflow-hidden">
+                        <CardHeader className="shrink-0 gap-3">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                <CardTitle>Monthly limits</CardTitle>
+                                <CurrencyFilter
+                                    value={currency}
+                                    options={[
+                                        { value: 'PEN', label: 'PEN' },
+                                        { value: 'USD', label: 'USD' },
+                                    ]}
+                                    href={(nextCurrency) =>
+                                        budgetsIndex.url({
+                                            query: {
+                                                month,
+                                                currency: nextCurrency,
+                                            },
+                                        })
+                                    }
+                                />
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2">
+                                <div className="flex items-center gap-1">
+                                    {month > '0001-01' && (
+                                        <Button
+                                            asChild
+                                            variant="ghost"
+                                            size="icon"
+                                            className="size-8"
+                                        >
+                                            <Link
+                                                href={adjacentMonthHref(-1)}
+                                                aria-label="Previous month"
+                                            >
+                                                <ChevronLeft />
+                                            </Link>
+                                        </Button>
+                                    )}
+                                    <span className="min-w-28 text-center type-body font-semibold tabular-nums">
+                                        {monthLabel}
+                                    </span>
+                                    {month < '9999-12' && (
+                                        <Button
+                                            asChild
+                                            variant="ghost"
+                                            size="icon"
+                                            className="size-8"
+                                        >
+                                            <Link
+                                                href={adjacentMonthHref(1)}
+                                                aria-label="Next month"
+                                            >
+                                                <ChevronRight />
+                                            </Link>
+                                        </Button>
+                                    )}
+                                </div>
+                                {month !== current_month && (
+                                    <Button asChild size="sm" variant="outline">
+                                        <Link href={monthHref(current_month)}>
+                                            This month
+                                        </Link>
+                                    </Button>
+                                )}
+                            </div>
+                        </CardHeader>
+                        <CardContent className="flex min-h-0 flex-1 flex-col">
+                            {selected ? (
+                                <div
+                                    className="min-h-0 flex-1 overflow-auto [&>[data-slot=table-container]]:overflow-visible"
+                                    data-test="budget-scroll"
+                                >
+                                    <Table
+                                        className="table-fixed"
+                                        aria-label="Category budgets"
+                                    >
+                                        <TableHeader className="sticky top-0 bg-card">
+                                            <TableRow>
+                                                <TableHead>Category</TableHead>
+                                                <TableHead className="hidden w-24 text-right sm:table-cell">
+                                                    Limit
+                                                </TableHead>
+                                                <TableHead className="hidden w-24 text-right sm:table-cell">
+                                                    Net spent
+                                                </TableHead>
+                                                <TableHead className="w-24 text-right sm:w-28">
+                                                    Remaining
+                                                </TableHead>
+                                                <TableHead className="w-12">
+                                                    <span className="sr-only">
+                                                        Actions
+                                                    </span>
+                                                </TableHead>
+                                            </TableRow>
+                                        </TableHeader>
+                                        <TableBody>
+                                            {budgets.map((budget) => (
+                                                <BudgetRow
+                                                    key={budget.id}
+                                                    budget={budget}
+                                                    currency={currency}
+                                                    selected={
+                                                        budget.id ===
+                                                        selected.id
+                                                    }
+                                                    onSelect={() => {
+                                                        setSelectedId(
+                                                            budget.id,
+                                                        );
+                                                        details.current?.scrollIntoView(
+                                                            {
+                                                                block: 'nearest',
+                                                            },
+                                                        );
+                                                    }}
+                                                    onEdit={() =>
+                                                        setEditing(budget)
+                                                    }
+                                                    onRemove={() =>
+                                                        setRemoving(budget)
+                                                    }
+                                                />
+                                            ))}
+                                        </TableBody>
+                                    </Table>
+                                </div>
+                            ) : (
+                                <Empty>
+                                    <EmptyHeader>
+                                        <EmptyMedia variant="icon">
+                                            <Wallet />
+                                        </EmptyMedia>
+                                        <EmptyTitle>
+                                            No limits for {monthLabel} in{' '}
+                                            {currency}
+                                        </EmptyTitle>
+                                        {category_options.length === 0 && (
+                                            <EmptyDescription>
+                                                <Link href={categoriesIndex()}>
+                                                    Create a Category
+                                                </Link>{' '}
+                                                to add a limit.
+                                            </EmptyDescription>
+                                        )}
+                                    </EmptyHeader>
+                                </Empty>
+                            )}
+                        </CardContent>
+                    </Card>
+                    {selected && (
+                        <aside
+                            ref={details}
+                            className="min-h-0 min-w-0 xl:overflow-y-auto"
+                            aria-live="polite"
+                        >
+                            <BudgetDetails
+                                budget={selected}
+                                currency={currency}
+                                weeks={weeks}
+                            />
+                        </aside>
+                    )}
+                </div>
 
                 {editing !== null && (
                     <BudgetEditor
