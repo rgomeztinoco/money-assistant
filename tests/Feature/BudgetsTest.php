@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\Budget;
 use App\Models\Category;
 use App\Models\Debt;
 use App\Models\LineItem;
@@ -219,8 +220,10 @@ test('the budget workspace and writes are scoped to the authenticated owner', fu
     $this->delete('/budgets/1')->assertRedirect('/login');
 
     $base = ['month' => '2026-08', 'currency' => 'PEN', 'amount' => '10.00'];
-    $this->actingAs($other)->post('/budgets', [...$base, 'category_id' => $otherCategory->id])->assertSessionHasNoErrors();
-    $otherBudget = $this->get('/budgets')->inertiaProps('budgets.0.id');
+    $otherBudget = Budget::factory()->for($other, 'owner')->create([
+        'category_id' => $otherCategory->id,
+        'limit_minor' => 1000,
+    ])->id;
     $this->actingAs($owner)->get('/budgets')->assertInertia(fn (Assert $page) => $page
         ->has('budgets', 0)
         ->has('category_options', 1)

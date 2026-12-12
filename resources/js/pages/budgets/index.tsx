@@ -1,3 +1,4 @@
+import { Progress } from '@base-ui/react/progress';
 import { Head, Link } from '@inertiajs/react';
 import { addMonths, format, parseISO } from 'date-fns';
 import { ChevronLeft, ChevronRight, Pencil, Plus, Trash2 } from 'lucide-react';
@@ -64,8 +65,7 @@ function BudgetProgress({
     const actual = BigInt(budget.actual_minor);
     const limit = BigInt(budget.limit_minor);
     const overLimit = actual > limit;
-    const progress =
-        actual <= 0n ? 0 : overLimit ? 1000 : Number((actual * 1000n) / limit);
+    const percentSpent = Number((actual * 1000n) / limit) / 10;
     const monthlyAmounts = [
         { label: 'Limit', amount: budget.limit_minor },
         { label: 'Net spent', amount: budget.actual_minor },
@@ -129,17 +129,21 @@ function BudgetProgress({
                             </div>
                         ))}
                     </dl>
-                    <progress
-                        max={1000}
-                        value={progress}
+                    <Progress.Root
+                        value={percentSpent}
                         aria-label={`Monthly limit used for ${budget.category.path}`}
-                        className={cn(
-                            'mt-3 block h-1.5 w-full overflow-hidden rounded-full bg-muted [&::-moz-progress-bar]:rounded-full [&::-webkit-progress-bar]:bg-muted [&::-webkit-progress-value]:rounded-full',
-                            overLimit
-                                ? '[&::-moz-progress-bar]:bg-destructive [&::-webkit-progress-value]:bg-destructive'
-                                : '[&::-moz-progress-bar]:bg-primary [&::-webkit-progress-value]:bg-primary',
-                        )}
-                    />
+                        aria-valuetext={`${formatMinorUnits(budget.actual_minor, currency)} of ${formatMinorUnits(budget.limit_minor, currency)}`}
+                        className="mt-3"
+                    >
+                        <Progress.Track className="h-1.5 overflow-hidden rounded-full bg-muted">
+                            <Progress.Indicator
+                                className={cn(
+                                    'rounded-full bg-primary',
+                                    overLimit && 'bg-destructive',
+                                )}
+                            />
+                        </Progress.Track>
+                    </Progress.Root>
                 </section>
 
                 <section
