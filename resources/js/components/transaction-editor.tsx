@@ -23,6 +23,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import {
     Field,
     FieldContent,
+    FieldDescription,
     FieldError,
     FieldGroup,
     FieldLabel,
@@ -314,24 +315,7 @@ export function TransactionEditor({
                                     }}
                                     placeholder="12.50"
                                     className="h-12 text-2xl font-semibold tabular-nums"
-                                    aria-describedby={
-                                        kind === 'debt'
-                                            ? 'transaction-debt-direction'
-                                            : undefined
-                                    }
                                 />
-                                {kind === 'debt' && (
-                                    <p
-                                        id="transaction-debt-direction"
-                                        className="type-meta text-muted-foreground"
-                                    >
-                                        {recordedDirection === 'debit'
-                                            ? 'Money out'
-                                            : 'Money in'}
-                                        {debtOperationLabel &&
-                                            ` · ${debtOperationLabel}`}
-                                    </p>
-                                )}
                                 <InputError
                                     message={
                                         errors.amount ?? errors.amount_minor
@@ -466,6 +450,7 @@ export function TransactionEditor({
                                         </FieldLabel>
                                         <NativeSelect
                                             id="transaction-debt"
+                                            aria-describedby="transaction-debt-direction"
                                             aria-invalid={Boolean(
                                                 errors.debt_id,
                                             )}
@@ -486,6 +471,13 @@ export function TransactionEditor({
                                             ]}
                                             required
                                         />
+                                        <FieldDescription id="transaction-debt-direction">
+                                            {recordedDirection === 'debit'
+                                                ? 'Money out'
+                                                : 'Money in'}
+                                            {debtOperationLabel &&
+                                                ` · ${debtOperationLabel}`}
+                                        </FieldDescription>
                                         <FieldError>
                                             {errors.debt_id}
                                         </FieldError>

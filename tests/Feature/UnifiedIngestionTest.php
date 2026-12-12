@@ -45,6 +45,7 @@ test('statement matching requires the same date and a resembling name', function
     'resembling merchant' => ['Ahorro WARDA BCP', '2026-02-01', 'matched', true],
     'resembling merchant without instrument' => ['Ahorro WARDA BCP', '2026-02-01', 'matched', false],
     'unrelated merchant' => ['Airport taxi', '2026-02-01', 'ambiguous', true],
+    'description without searchable text' => ['---', '2026-02-01', 'ambiguous', true],
     'nearby date' => ['WARDA', '2026-02-02', 'ambiguous', true],
 ]);
 

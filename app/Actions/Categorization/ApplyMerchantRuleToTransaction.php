@@ -30,9 +30,15 @@ final class ApplyMerchantRuleToTransaction
                 return $lockedTransaction;
             }
 
+            $merchantKey = $this->merchantNormalizer->normalizeOrNull($lockedTransaction->description);
+
+            if ($merchantKey === null) {
+                return $lockedTransaction;
+            }
+
             $matchingRules = MerchantRule::query()
                 ->where('user_id', $lockedTransaction->user_id)
-                ->where('merchant_key', $this->merchantNormalizer->normalize($lockedTransaction->description))
+                ->where('merchant_key', $merchantKey)
                 ->where('enabled', true)
                 ->whereHas('category', fn (Builder $query) => $query->whereNull('archived_at'))
                 ->where(fn (Builder $query) => $query

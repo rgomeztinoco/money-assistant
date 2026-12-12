@@ -31,9 +31,11 @@ export function reportingQuery(
 
 export function reportingQueryFromUrl(url: string) {
     const parameters = new URL(url, 'http://localhost').searchParams;
+    const currency = parameters.get('currency');
 
     return {
-        currency: parameters.get('currency') ?? undefined,
+        currency:
+            currency === 'PEN' || currency === 'USD' ? currency : undefined,
         period: parameters.get('period') ?? undefined,
         anchor: parameters.get('anchor') ?? undefined,
         preset: parameters.get('preset') ?? undefined,

@@ -535,7 +535,7 @@ test('the yearly-payment MCP tool returns the same exact owner plan as the web w
     $this->travelTo(CarbonImmutable::parse('2026-10-09 02:00:00', 'UTC'));
     $owner = User::factory()->create();
     $payment = YearlyPayment::factory()->for($owner, 'owner')->create(['name' => 'Insurance', 'amount_minor' => 240000, 'cushion_minor' => 120, 'due_month_day' => '10-08']);
-    YearlyPayment::factory()->for($owner, 'owner')->create(['name' => 'Course', 'amount_minor' => 100, 'cushion_minor' => 1, 'currency' => 'USD']);
+    YearlyPayment::factory()->for($owner, 'owner')->create(['name' => 'Course', 'amount_minor' => 100, 'cushion_minor' => 1, 'currency' => 'USD', 'due_month_day' => '11-08']);
     YearlyPayment::factory()->for($owner, 'owner')->paused()->create(['name' => 'Paused checkup', 'due_month_day' => '10-08']);
     YearlyPaymentSetting::factory()->for($owner, 'owner')->create(['pen_per_usd' => '3.7500']);
     $other = User::factory()->create();
@@ -549,6 +549,7 @@ test('the yearly-payment MCP tool returns the same exact owner plan as the web w
         ->assertOk()->assertJsonPath('result.isError', false)
         ->assertJsonCount(3, 'result.structuredContent.commitments')
         ->assertJsonPath('result.structuredContent.commitments.0.target_minor', '240120')
+        ->assertJsonPath('result.structuredContent.commitments.1.next_due_on', '2026-11-08')
         ->assertJsonPath('result.structuredContent.commitments.2.is_active', false)
         ->assertJsonPath('result.structuredContent.native_targets.0.annual_target_minor', '240120')
         ->assertJsonPath('result.structuredContent.native_targets.0.monthly_recommendation_minor', '20010')

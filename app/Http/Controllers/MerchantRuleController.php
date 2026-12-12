@@ -69,15 +69,20 @@ class MerchantRuleController extends Controller
             return [$rule, $appliedCount];
         });
 
+        $sourceTransactionId = $request->validated('source_transaction_id');
+        $source = $sourceTransactionId !== null && url()->previousPath() === route('breakdown.index', absolute: false)
+            ? Transaction::query()->whereBelongsTo($request->user(), 'owner')->find((int) $sourceTransactionId, ['id', 'description'])
+            : null;
         $offerHistoricalApply = $rule->enabled
             && ! $request->boolean('apply_existing')
-            && $request->validated('source_transaction_id') !== null;
+            && $sourceTransactionId !== null;
 
         Inertia::flash('toast', [
             'type' => 'success',
             'message' => $appliedCount > 0
                 ? trans_choice('{1} Merchant Rule created and 1 Transaction updated.|[2,*] Merchant Rule created and :count Transactions updated.', $appliedCount, ['count' => $appliedCount])
                 : ($offerHistoricalApply ? __('Merchant Rule created for future Transactions.') : __('Merchant Rule created.')),
+            ...($source !== null ? ['description' => "{$source->description} (#{$source->id})"] : []),
             ...($offerHistoricalApply ? ['action' => ['type' => 'apply_existing_merchant_rule', 'rule_id' => $rule->id]] : []),
         ]);
 
@@ -184,7 +189,7 @@ class MerchantRuleController extends Controller
             ->firstOrFail();
     }
 
-    /** @return array{transaction_id: int, merchant: string, merchant_key: string, transaction_kind: string, currency: string}|null */
+    /** @return array{transaction_id: int, merchant: string, merchant_key: string|null, transaction_kind: string, currency: string}|null */
     private function prefill(IndexMerchantRulesRequest $request): ?array
     {
         $transactionId = $request->validated('transaction');
@@ -201,7 +206,7 @@ class MerchantRuleController extends Controller
         return [
             'transaction_id' => $transaction->id,
             'merchant' => $merchant,
-            'merchant_key' => $this->merchantNormalizer->normalize($merchant),
+            'merchant_key' => $this->merchantNormalizer->normalizeOrNull($merchant),
             'transaction_kind' => $transaction->kind->value,
             'currency' => $transaction->currency->value,
         ];

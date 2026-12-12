@@ -430,7 +430,7 @@ class ReadBreakdown
                 continue;
             }
 
-            $merchantKey = $this->merchantNormalizer->normalize($transaction->description);
+            $merchantKey = $this->merchantNormalizer->normalizeOrNull($transaction->description) ?? $transaction->description;
             $merchants[$merchantKey] ??= [
                 'name' => $transaction->description,
                 'amount' => $this->emptyCurrencyTotals(),
@@ -503,7 +503,7 @@ class ReadBreakdown
     private function transactionData(Transaction $transaction, array $merchantMatchCounts): array
     {
         $merchantKey = $transaction->kind->supportsCategory()
-            ? $this->merchantNormalizer->normalize($transaction->description)
+            ? $this->merchantNormalizer->normalizeOrNull($transaction->description)
             : null;
 
         return [
@@ -553,7 +553,12 @@ class ReadBreakdown
             ->cursor();
 
         foreach ($transactions as $transaction) {
-            $merchantKey = $this->merchantNormalizer->normalize($transaction->description);
+            $merchantKey = $this->merchantNormalizer->normalizeOrNull($transaction->description);
+
+            if ($merchantKey === null) {
+                continue;
+            }
+
             $countKey = $this->merchantCountKey($merchantKey, $transaction);
             $counts[$countKey] = ($counts[$countKey] ?? 0) + 1;
         }

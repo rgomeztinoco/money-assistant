@@ -230,7 +230,7 @@ final class ReadTrends
                 ];
             }
 
-            $merchantKey = $this->merchantNormalizer->normalize($transaction->description);
+            $merchantKey = $this->merchantNormalizer->normalizeOrNull($transaction->description) ?? $transaction->description;
             $merchantBuckets[$merchantKey] ??= [
                 'merchant' => $transaction->description,
                 'amounts' => [],

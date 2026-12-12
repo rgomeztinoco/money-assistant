@@ -72,7 +72,7 @@ final class ReadHome
             'primary' => $briefings[0] ?? null,
             'secondary' => $briefings[1] ?? null,
             'today' => $today->toDateString(),
-            'yearly_payment_plan' => $this->readYearlyPaymentPlan->handle($owner),
+            'yearly_payment_plan' => $this->readYearlyPaymentPlan->handle($owner, upcomingDays: 90),
         ];
     }
 

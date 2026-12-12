@@ -75,7 +75,7 @@ export function DebtAllocationFields({
             {allowNewCharge && (
                 <Field data-invalid={Boolean(errors.interest_is_new)}>
                     <FieldLabel htmlFor="debt-interest-charge">
-                        Interest in the balance
+                        Is this interest already in the recorded debt balance?
                     </FieldLabel>
                     <NativeSelect
                         id="debt-interest-charge"
@@ -87,21 +87,23 @@ export function DebtAllocationFields({
                             onNewCharge?.(event.target.value === '1')
                         }
                         aria-invalid={Boolean(errors.interest_is_new)}
+                        aria-describedby="debt-interest-charge-description"
                         options={[
                             {
                                 value: '0',
-                                label: 'Already included in the recorded balance',
+                                label: 'Yes, the balance includes it',
                             },
                             {
                                 value: '1',
-                                label: 'Confirm a new charge with this payment',
+                                label: 'No, record a separate interest charge',
                             },
                         ]}
                     />
-                    <FieldDescription>
-                        A new charge remains in history if this payment is later
-                        changed or voided. Correct charges with a dated balance
-                        adjustment.
+                    <FieldDescription id="debt-interest-charge-description">
+                        A separate charge adds the interest to the balance
+                        before applying the payment. The charge stays in debt
+                        history if you edit or void the payment. Use a dated
+                        balance adjustment to correct the charge.
                     </FieldDescription>
                     <FieldError>{errors.interest_is_new}</FieldError>
                 </Field>

@@ -100,7 +100,14 @@ class ClassifyBreakdownTransaction
             ]);
         }
 
-        $merchantKey = $this->merchantNormalizer->normalize($transaction->description);
+        $merchantKey = $this->merchantNormalizer->normalizeOrNull($transaction->description);
+
+        if ($merchantKey === null) {
+            throw ValidationException::withMessages([
+                'apply_to_matching' => 'The Transaction description must contain searchable text to apply an exact merchant match.',
+            ]);
+        }
+
         $merchantRule = MerchantRule::query()
             ->whereBelongsTo($owner, 'owner')
             ->where('merchant_key', $merchantKey)
@@ -127,7 +134,7 @@ class ClassifyBreakdownTransaction
             ->lockForUpdate()
             ->get(['id', 'description']);
         $matchingTransactionIds = $matchingTransactions
-            ->filter(fn (Transaction $candidate): bool => $this->merchantNormalizer->normalize($candidate->description) === $merchantKey)
+            ->filter(fn (Transaction $candidate): bool => $this->merchantNormalizer->normalizeOrNull($candidate->description) === $merchantKey)
             ->pluck('id');
 
         Transaction::query()

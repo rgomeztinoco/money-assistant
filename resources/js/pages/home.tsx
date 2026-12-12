@@ -1083,7 +1083,7 @@ function HomeYearlyPayments({ plan }: { plan: YearlyPaymentPlan }) {
             <CardContent className="px-4">
                 {plan.upcoming_commitments.length === 0 ? (
                     <p className="type-meta text-muted-foreground">
-                        Nothing due in the next 30 days.
+                        Nothing due in the next 90 days.
                     </p>
                 ) : (
                     <ul className="flex max-h-28 flex-col gap-2 overflow-y-auto">

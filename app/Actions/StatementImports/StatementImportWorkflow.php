@@ -2,6 +2,7 @@
 
 namespace App\Actions\StatementImports;
 
+use App\Actions\Categorization\ApplyMerchantRuleToTransaction;
 use App\CategoryAssignmentProvenance;
 use App\Contracts\StatementPdfExtractor;
 use App\Currency;
@@ -45,6 +46,7 @@ final class StatementImportWorkflow
         private StatementPdfExtractor $pdfExtractor,
         private FinancialStatementFormatRegistry $financialStatementFormats,
         private StatementMovementMatcher $statementMovementMatcher,
+        private ApplyMerchantRuleToTransaction $applyMerchantRuleToTransaction,
     ) {}
 
     public function preview(User $owner, UploadedFile $statement): StatementImportPreview
@@ -261,7 +263,7 @@ final class StatementImportWorkflow
             throw new StatementImportValidationException('Every confirmed movement needs a transaction kind.', 'movement_needs_classification');
         }
 
-        return Transaction::create([
+        $transaction = Transaction::create([
             'user_id' => $owner->getKey(),
             'occurred_on' => $movement['occurred_on'],
             'amount_minor' => $movement['amount_minor'],
@@ -282,6 +284,11 @@ final class StatementImportWorkflow
                 ? null
                 : CategoryAssignmentProvenance::Owner,
         ]);
+
+        return match ($classification) {
+            StatementMovementClassification::Purchase, StatementMovementClassification::Refund => $this->applyMerchantRuleToTransaction->handle($transaction),
+            default => $transaction,
+        };
     }
 
     private function activeCategoryNamed(User $owner, string $name): ?Category

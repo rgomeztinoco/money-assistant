@@ -184,6 +184,61 @@ test('row controls update status and confirm deletion', function () {
     $this->assertSoftDeleted($airportTaxi);
 });
 
+test('the owner can navigate after saving a filtered Merchant Rule', function (string $filter, bool $keepMatching, string $destination) {
+    $owner = User::factory()->create();
+    $travel = Category::factory()->for($owner, 'owner')->create(['name' => 'Travel']);
+    $food = Category::factory()->for($owner, 'owner')->create(['name' => 'Food']);
+    $rule = MerchantRule::factory()->for($owner, 'owner')->for($travel)->create([
+        'merchant' => 'Airport Taxi',
+        'merchant_key' => 'airport taxi',
+    ]);
+    $this->actingAs($owner);
+
+    $page = visit('/merchant-rules');
+
+    if ($filter === 'category') {
+        $page->click('@rule-browser-'.$travel->id)
+            ->assertQueryStringHas('category_id', (string) $travel->id);
+    } else {
+        $page->fill('[aria-label="Search Merchant Rules"]', 'airport')
+            ->press('Search')
+            ->assertQueryStringHas('search', 'airport');
+    }
+
+    $name = $filter === 'search' && ! $keepMatching ? 'Station Taxi' : 'Airport Cab';
+    $page->click('[aria-label="Actions for Airport Taxi"]')
+        ->click('[role="menuitem"]:has-text("Edit")')
+        ->fill('#rule-merchant', $name);
+
+    if ($filter === 'category' && ! $keepMatching) {
+        $page->select('#rule-category', $food->id);
+    }
+
+    $page->press('Save Merchant Rule')
+        ->assertSee('Merchant Rule updated.')
+        ->assertNotPresent('[data-slot="dialog-content"]')
+        ->assertNotPresent('[data-slot="dialog-overlay"]')
+        ->assertScript('getComputedStyle(document.body).pointerEvents !== "none"');
+
+    if ($keepMatching) {
+        $page->assertSee($name);
+    } else {
+        $page->assertSee('No Merchant Rules found');
+    }
+
+    $page->click('@nav-'.$destination)
+        ->assertPathIs($destination === 'home' ? '/' : '/'.$destination)
+        ->assertQueryStringMissing('currency')
+        ->assertNoJavaScriptErrors();
+
+    expect($rule->fresh()->merchant)->toBe($name);
+})->with([
+    'Category match retained' => ['category', true, 'home'],
+    'Category match removed' => ['category', false, 'breakdown'],
+    'search match retained' => ['search', true, 'trends'],
+    'search match removed' => ['search', false, 'home'],
+]);
+
 test('the mobile rule selector navigates full Category paths', function () {
     $owner = User::factory()->create();
     $food = Category::factory()->for($owner, 'owner')->create(['name' => 'Food']);
@@ -235,6 +290,7 @@ test('a Transaction opens a Merchant Rule dialog with known values prefilled', f
         ->press('Create Merchant Rule')
         ->assertPathIs('/transactions')
         ->assertSee('Merchant Rule created and 1 Transaction updated.')
+        ->assertNotPresent('[data-sonner-toast] [data-description]')
         ->assertNoJavaScriptErrors()
         ->assertNoConsoleLogs();
 
@@ -243,4 +299,51 @@ test('a Transaction opens a Merchant Rule dialog with known values prefilled', f
         ->category_id->toBe($category->id);
 
     expect($transaction->refresh()->category_id)->toBe($category->id);
+});
+
+test('Breakdown names each source Transaction and keeps stacked Merchant Rule actions separate', function () {
+    $owner = User::factory()->create();
+    $coffee = Category::factory()->for($owner, 'owner')->create(['name' => 'Coffee']);
+    $groceries = Category::factory()->for($owner, 'owner')->create(['name' => 'Groceries']);
+    $cafe = Transaction::factory()->for($owner, 'owner')->spending()->pen()->create([
+        'description' => 'City Café',
+        'occurred_on' => now()->toDateString(),
+    ]);
+    $market = Transaction::factory()->for($owner, 'owner')->spending()->pen()->create([
+        'description' => 'Market Plaza',
+        'occurred_on' => now()->toDateString(),
+    ]);
+    $previousMarket = Transaction::factory()->for($owner, 'owner')->spending()->pen()->create([
+        'description' => 'North Market',
+        'occurred_on' => now()->subMonthNoOverflow()->toDateString(),
+    ]);
+    $this->actingAs($owner);
+
+    $cafeToast = '[data-sonner-toast]:has-text("City Café (#'.$cafe->id.')")';
+    $marketToast = '[data-sonner-toast]:has-text("Market Plaza (#'.$market->id.')")';
+
+    visit('/breakdown')
+        ->click('@category-'.$cafe->id.'-trigger')
+        ->click('@category-'.$cafe->id.'-option-'.$coffee->id)
+        ->assertSeeIn($cafeToast, 'Classification updated.')
+        ->click('@category-'.$market->id.'-trigger')
+        ->click('@category-'.$market->id.'-option-'.$groceries->id)
+        ->assertSeeIn($marketToast, 'Classification updated.')
+        ->hover($marketToast)
+        ->click($cafeToast.' button:has-text("Create merchant rule")')
+        ->assertSee('Use the selected category for future transactions from City Café.')
+        ->press('Save for future')
+        ->assertSeeIn($cafeToast.'[data-type="success"]:has-text("created for future")', 'Apply to previous')
+        ->click('@breakdown-transaction-'.$market->id)
+        ->click('[role="menuitem"]:has-text("Create Merchant Rule")')
+        ->fill('#action-rule-merchant', 'North Market')
+        ->click('[data-test="rule-apply-existing"]')
+        ->waitForText('1 existing Transaction matches this rule right now')
+        ->press('Create Merchant Rule')
+        ->assertSeeIn($marketToast.':has-text("Merchant Rule created")', 'Merchant Rule created and 1 Transaction updated.')
+        ->assertNoJavaScriptErrors();
+
+    expect(MerchantRule::query()->where('merchant', 'City Café')->sole()->category_id)->toBe($coffee->id)
+        ->and(MerchantRule::query()->where('merchant', 'North Market')->sole()->category_id)->toBe($groceries->id)
+        ->and($previousMarket->fresh()->category_id)->toBe($groceries->id);
 });
