@@ -28,7 +28,19 @@ test('the budgets workspace manages limits and shows monthly and weekly progress
 
     $page = visit('/')->resize(1280, 800)
         ->click('[data-test="nav-budgets"]')
+        ->assertSee('No limits for August 2026 in PEN')
+        ->assertSeeIn('[aria-label="Monthly progress"]', 'S/ 370.95 spent')
+        ->assertSeeIn('[aria-label="Spending by category"]', 'S/ 257.20')
+        ->screenshot(filename: 'budgets-start')
+        ->click('[aria-label="Set limit for Food > Dining"]')
+        ->assertSeeIn('#budget-category-trigger', 'Dining')
+        ->assertValue('#budget-amount', '')
+        ->press('Cancel')
+        ->click('This month')
         ->assertSee('No limits for September 2026 in PEN')
+        ->assertPresent('header [data-test="period-controls"]')
+        ->assertPresent('[data-test="budgets-context-bar"] [data-test="reporting-currency-pen"]')
+        ->assertPresent('[data-test="budget-limits-header"] button')
         ->click('[aria-label="Previous month"]')
         ->assertSee('No limits for August 2026 in PEN')
         ->click('Add limit')
@@ -53,37 +65,55 @@ test('the budgets workspace manages limits and shows monthly and weekly progress
         ->assertValue('#budget-amount', '240.001')
         ->fill('#budget-amount', '240.00')
         ->click('[role="dialog"] button[type="submit"]')
-        ->assertSee('Food > Dining')
+        ->assertSee('Dining')
         ->assertSee('−S/ 17.20')
+        ->assertSeeIn('[aria-label="Monthly progress"]', 'S/ 129.05 left')
+        ->click('[data-test="budgets-context-bar"] button')
+        ->assertScript('document.querySelectorAll(\'[data-test="budget-row"]\').length === 1')
+        ->assertSeeIn('[data-test="budget-row"]', 'Food > Dining')
         ->click('[aria-label="Show weekly spending for Food > Dining"]')
         ->assertSeeIn('[data-test="budget-details"]', 'S/ 17.20 over limit')
         ->assertSeeIn('[aria-label="Weekly net spending"]', 'S/ 178.60')
         ->assertDontSeeIn('[aria-label="Weekly net spending"]', '−S/ 21.25')
+        ->click('[data-test="budgets-context-bar"] button')
         ->click('[aria-label="Actions for Food"]')
         ->click('Edit limit')
         ->assertValue('#budget-amount', '500.00')
         ->fill('#budget-amount', '550')
         ->press('Save limit')
-        ->assertSee('S/ 179.05')
+        ->assertSeeIn('[aria-label="Monthly progress"]', 'S/ 179.05 left')
         ->click('USD')
         ->assertSee('No limits for August 2026 in USD')
         ->click('PEN')
         ->assertSeeIn('[aria-label="Monthly progress"]', 'S/ 550.00');
 
-    foreach (['Health', 'Housing', 'Insurance', 'Pets', 'Shopping', 'Subscriptions', 'Travel', 'Utilities', 'Work'] as $index => $name) {
+    foreach ([
+        ['Health', 20000, 8250, 5], ['Housing', 155000, 155000, 1], ['Insurance', 30000, 12850, 7],
+        ['Pets', 35000, 15150, 19], ['Shopping', 40000, 37450, 14], ['Subscriptions', 25000, 19750, 24],
+        ['Travel', 50000, 9200, 31], ['Utilities', 35000, 24350, 12], ['Work', 60000, 26650, 28],
+    ] as [$name, $limit, $amount, $day]) {
         $category = Category::factory()->for($owner, 'owner')->create(['name' => $name]);
         Budget::factory()->for($owner, 'owner')->create([
-            'month' => '2026-08', 'category_id' => $category->id, 'limit_minor' => 20000 + 5000 * $index,
+            'month' => '2026-08', 'category_id' => $category->id, 'limit_minor' => $limit,
         ]);
-        $transactions->for($category)->create(['occurred_on' => '2026-08-06', 'amount_minor' => 8250 + 2300 * $index]);
+        $transactions->for($category)->create(['occurred_on' => sprintf('2026-08-%02d', $day), 'amount_minor' => $amount]);
     }
 
     $page->refresh()
-        ->assertSeeIn('[aria-label="Monthly progress"]', 'S/ 550.00')
+        ->assertSeeIn('[data-test="budget-details"]', 'Monthly budget')
         ->assertScript('document.documentElement.scrollHeight <= window.innerHeight + 1')
+        ->assertScript('Math.abs(document.querySelector(\'[data-test="budget-scroll"]\').getBoundingClientRect().right - document.querySelector(\'[data-test="budgets-context-bar"]\').getBoundingClientRect().right) <= 2')
         ->assertScript('() => { const table = document.querySelector(\'[data-test="budget-scroll"]\'); return table.scrollHeight > table.clientHeight; }')
         ->assertNoJavaScriptErrors()
         ->screenshot(filename: 'budgets-desktop')
+        ->click('[aria-label="Show weekly spending for Food > Dining"]')
+        ->click('View in Breakdown')
+        ->assertPathIs('/breakdown')
+        ->assertQueryStringHas('category', (string) $dining->id)
+        ->assertQueryStringHas('anchor', '2026-08-01')
+        ->click('[data-test="nav-budgets"]')
+        ->assertQueryStringHas('month', '2026-08')
+        ->assertQueryStringHas('currency', 'PEN')
         ->resize(390, 844)
         ->click('[aria-label="Show weekly spending for Food > Dining"]')
         ->assertSeeIn('[data-test="budget-details"]', 'S/ 17.20 over limit')
@@ -95,9 +125,13 @@ test('the budgets workspace manages limits and shows monthly and weekly progress
         ->click('[role="menuitem"]:has-text("Remove limit")')
         ->press('Remove limit')
         ->assertSee('Budget limit removed.')
-        ->assertDontSee('Food > Dining')
-        ->assertSeeIn('[data-test="budget-details"]', 'S/ 179.05 left')
+        ->assertNotPresent('[aria-label="Actions for Food > Dining"]')
+        ->assertSeeIn('[data-test="budget-details"]', 'Monthly budget')
+        ->click('[aria-label="Show weekly spending for Food"]')
         ->assertSeeIn('[aria-label="Monthly progress"]', 'S/ 370.95')
+        ->click('[aria-label="Choose month"]')
+        ->click('[aria-label="July 2026"]')
+        ->assertSee('No limits for July 2026 in PEN')
         ->click('This month')
         ->assertSee('No limits for September 2026 in PEN')
         ->assertNoJavaScriptErrors();

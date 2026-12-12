@@ -1,12 +1,16 @@
 import { Progress } from '@base-ui/react/progress';
+import { Link } from '@inertiajs/react';
 import { format, parseISO } from 'date-fns';
+import { ArrowRight, X } from 'lucide-react';
 import { Bar, BarChart, ReferenceLine, XAxis, YAxis } from 'recharts';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent } from '@/components/ui/card';
 import { ChartContainer } from '@/components/ui/chart';
 import { formatMinorUnits } from '@/lib/format-minor-units';
 import { cn } from '@/lib/utils';
-import type { Currency } from '@/types';
-import type { Budget, Week } from './index';
+import { index as breakdownIndex } from '@/routes/breakdown';
+import type { Currency, ReportingPeriod } from '@/types';
+import type { Budget, BudgetAmounts, BudgetSummary, Week } from './index';
 
 function formatWeek(week: Week): string {
     const end = format(parseISO(week.date_to), 'd MMM');
@@ -16,84 +20,178 @@ function formatWeek(week: Week): string {
         : `${format(parseISO(week.date_from), 'd')}–${end}`;
 }
 
-export function BudgetDetails({
-    budget,
+export function BudgetProgress({
+    amounts,
     currency,
-    weeks,
+    label,
 }: {
-    budget: Budget;
+    amounts: BudgetAmounts;
     currency: Currency;
-    weeks: Week[];
+    label: string;
 }) {
-    const actual = BigInt(budget.actual_minor);
-    const limit = BigInt(budget.limit_minor);
-    const overLimit = actual > limit;
-    const remaining = BigInt(budget.remaining_minor);
-    const spent = formatMinorUnits(budget.actual_minor, currency);
-    const monthlyLimit = formatMinorUnits(budget.limit_minor, currency);
+    const spent = BigInt(amounts.actual_minor);
+    const limit = BigInt(amounts.limit_minor);
+
+    return (
+        <Progress.Root
+            value={Math.max(
+                0,
+                Math.min(100, Number((spent * 1000n) / limit) / 10),
+            )}
+            aria-label={`Monthly limit used for ${label}`}
+            aria-valuetext={`${formatMinorUnits(amounts.actual_minor, currency)} of ${formatMinorUnits(amounts.limit_minor, currency)}`}
+        >
+            <Progress.Track className="h-1.5 overflow-hidden rounded-full bg-muted">
+                <Progress.Indicator
+                    className={cn(
+                        'rounded-full',
+                        currency === 'PEN' ? 'bg-chart-1' : 'bg-chart-2',
+                        spent > limit && 'bg-destructive',
+                    )}
+                />
+            </Progress.Track>
+        </Progress.Root>
+    );
+}
+
+export function BudgetDetails({
+    selected,
+    summary,
+    currency,
+    period,
+    weeks,
+    today,
+    onClear,
+    hasNestedLimits,
+}: {
+    selected: Budget | undefined;
+    summary: BudgetSummary;
+    currency: Currency;
+    period: ReportingPeriod;
+    weeks: Week[];
+    today: string;
+    onClear: () => void;
+    hasNestedLimits: boolean;
+}) {
+    const amounts = selected ?? summary;
+    const remaining = BigInt(amounts.remaining_minor ?? 0);
+    const overLimit = remaining < 0n;
+    const title =
+        selected?.category.path ??
+        (amounts.limit_minor === null
+            ? 'Spending in active categories'
+            : 'Monthly budget');
+    const monthLabel = format(parseISO(period.anchor), 'MMMM yyyy');
     const weekly = weeks.map((week, index) => ({
         label: formatWeek(week),
-        amount: formatMinorUnits(budget.weekly_actuals_minor[index], currency),
-        spent: Number(budget.weekly_actuals_minor[index]),
+        amount:
+            week.date_from > today
+                ? '—'
+                : formatMinorUnits(
+                      amounts.weekly_actuals_minor[index],
+                      currency,
+                  ),
+        spent: Number(amounts.weekly_actuals_minor[index]),
     }));
 
     return (
-        <Card className="min-w-0 gap-4" data-test="budget-details">
-            <CardHeader>
-                <CardTitle className="wrap-anywhere">
-                    {budget.category.path}
-                </CardTitle>
-            </CardHeader>
-            <CardContent className="grid gap-5">
-                <section
-                    aria-label="Monthly progress"
-                    className="grid min-w-0 gap-2"
-                >
-                    <p
-                        className={cn(
-                            'text-2xl font-semibold tracking-tight wrap-anywhere tabular-nums',
-                            overLimit && 'text-destructive',
+        <Card
+            className="min-h-0 min-w-0 gap-0 overflow-hidden py-0 xl:h-full"
+            data-test="budget-details"
+        >
+            <CardContent className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-4 sm:p-6">
+                <section aria-label="Monthly progress" className="grid gap-4">
+                    <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                            <h2 className="type-section-title wrap-anywhere">
+                                {title}
+                            </h2>
+                            <p className="type-subtitle">{monthLabel}</p>
+                        </div>
+                        {selected && (
+                            <Button
+                                size="icon"
+                                variant="ghost"
+                                aria-label="Show monthly budget"
+                                onClick={onClear}
+                            >
+                                <X />
+                            </Button>
                         )}
-                    >
-                        {formatMinorUnits(
-                            String(overLimit ? -remaining : remaining),
-                            currency,
-                        )}{' '}
-                        {overLimit ? 'over limit' : 'left'}
-                    </p>
-                    <Progress.Root
-                        value={Number((actual * 1000n) / limit) / 10}
-                        aria-label={`Monthly limit used for ${budget.category.path}`}
-                        aria-valuetext={`${spent} of ${monthlyLimit}`}
-                    >
-                        <Progress.Track className="h-1.5 overflow-hidden rounded-full bg-muted">
-                            <Progress.Indicator
+                    </div>
+                    {amounts.limit_minor === null ? (
+                        <div className="grid gap-3">
+                            <p className="text-2xl font-semibold tracking-tight wrap-anywhere tabular-nums">
+                                {formatMinorUnits(
+                                    amounts.actual_minor,
+                                    currency,
+                                )}{' '}
+                                spent
+                            </p>
+                            <p className="type-subtitle">
+                                No limits for {monthLabel} in {currency}. Set a
+                                monthly limit to track what’s left.
+                            </p>
+                        </div>
+                    ) : (
+                        <div className="grid gap-3">
+                            <p
                                 className={cn(
-                                    'rounded-full bg-chart-2',
-                                    overLimit && 'bg-destructive',
+                                    'text-2xl font-semibold tracking-tight wrap-anywhere tabular-nums',
+                                    overLimit && 'text-destructive',
                                 )}
+                            >
+                                {formatMinorUnits(
+                                    String(overLimit ? -remaining : remaining),
+                                    currency,
+                                )}{' '}
+                                {overLimit ? 'over limit' : 'left'}
+                            </p>
+                            <BudgetProgress
+                                amounts={amounts}
+                                currency={currency}
+                                label={title}
                             />
-                        </Progress.Track>
-                    </Progress.Root>
-                    <p className="type-subtitle wrap-anywhere tabular-nums">
-                        {spent} of {monthlyLimit} spent
-                    </p>
+                            <dl className="grid grid-cols-2 gap-3">
+                                <div className="min-w-0">
+                                    <dt className="type-meta">Net spent</dt>
+                                    <dd className="type-row font-semibold wrap-anywhere tabular-nums">
+                                        {formatMinorUnits(
+                                            amounts.actual_minor,
+                                            currency,
+                                        )}
+                                    </dd>
+                                </div>
+                                <div className="min-w-0 text-right">
+                                    <dt className="type-meta">Monthly limit</dt>
+                                    <dd className="type-row font-semibold wrap-anywhere tabular-nums">
+                                        {formatMinorUnits(
+                                            amounts.limit_minor,
+                                            currency,
+                                        )}
+                                    </dd>
+                                </div>
+                            </dl>
+                        </div>
+                    )}
                 </section>
                 <section
-                    className="grid min-w-0 gap-2 border-t pt-4"
+                    className="flex min-w-0 flex-1 flex-col gap-3 border-t pt-5"
                     aria-label="Weekly net spending"
                 >
                     <h2 className="type-section-title">Weekly net spending</h2>
-                    <div className="grid grid-cols-[auto_minmax(0,1fr)_minmax(0,max-content)] items-center gap-x-3">
+                    <div className="grid flex-1 grid-cols-[auto_minmax(0,1fr)_minmax(0,max-content)] items-center gap-x-3">
                         <ChartContainer
                             config={{
                                 spent: {
                                     label: 'Net spent',
-                                    color: 'var(--chart-2)',
+                                    color:
+                                        currency === 'PEN'
+                                            ? 'var(--chart-1)'
+                                            : 'var(--chart-2)',
                                 },
                             }}
-                            className="col-start-2 row-start-1 aspect-auto w-full min-w-0"
-                            style={{ height: weekly.length * 36 }}
+                            className="col-start-2 row-start-1 aspect-auto h-full min-h-0 w-full min-w-0"
                             aria-hidden="true"
                         >
                             <BarChart
@@ -114,12 +212,12 @@ export function BudgetDetails({
                                     dataKey="spent"
                                     fill="var(--color-spent)"
                                     radius={3}
-                                    maxBarSize={14}
+                                    maxBarSize={16}
                                     isAnimationActive={false}
                                 />
                             </BarChart>
                         </ChartContainer>
-                        <dl className="col-span-full col-start-1 row-start-1 grid grid-cols-subgrid type-row tabular-nums">
+                        <dl className="col-span-full col-start-1 row-start-1 grid h-full auto-rows-fr grid-cols-subgrid type-row tabular-nums">
                             {weekly.map(({ label, amount }) => (
                                 <div
                                     key={label}
@@ -134,6 +232,29 @@ export function BudgetDetails({
                         </dl>
                     </div>
                 </section>
+                {selected ? (
+                    <Button asChild variant="outline" className="shrink-0">
+                        <Link
+                            href={breakdownIndex({
+                                query: {
+                                    currency,
+                                    period: 'month',
+                                    anchor: period.anchor,
+                                    category: selected.category.id,
+                                },
+                            })}
+                        >
+                            View in Breakdown <ArrowRight />
+                        </Link>
+                    </Button>
+                ) : (
+                    hasNestedLimits && (
+                        <p className="type-meta">
+                            Parent limits include their subcategories. Each
+                            amount counts once in the monthly total.
+                        </p>
+                    )
+                )}
             </CardContent>
         </Card>
     );

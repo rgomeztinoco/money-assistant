@@ -68,7 +68,19 @@ export function AppSidebar() {
             href: trendsIndex({ query: reportingQuery }),
             icon: TrendingUp,
         },
-        { title: 'Budgets', href: budgetsIndex(), icon: Wallet },
+        {
+            title: 'Budgets',
+            href: budgetsIndex({
+                query: {
+                    month:
+                        page.props.period?.unit === 'month'
+                            ? page.props.period.anchor.slice(0, 7)
+                            : undefined,
+                    currency: reportingQuery.currency,
+                },
+            }),
+            icon: Wallet,
+        },
     ];
     const dataSourceNavItems: NavItem[] = [
         {

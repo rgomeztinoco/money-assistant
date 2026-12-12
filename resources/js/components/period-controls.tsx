@@ -55,6 +55,56 @@ function moveAnchor(
     return format(moved, 'yyyy-MM-dd');
 }
 
+export function PeriodNavigation({
+    unit,
+    label,
+    href,
+}: {
+    unit: ReportingPeriod['unit'];
+    label: string;
+    href: (direction: -1 | 1) => string | null;
+}) {
+    const previous = href(-1);
+    const next = href(1);
+
+    return (
+        <div className="flex min-w-0 items-center gap-0.5">
+            {previous && (
+                <Button
+                    asChild
+                    size="icon"
+                    variant="ghost"
+                    className="size-8 shrink-0"
+                >
+                    <Link href={previous} aria-label={`Previous ${unit}`}>
+                        <ChevronLeft />
+                    </Link>
+                </Button>
+            )}
+            <div
+                className="w-28 min-w-0 text-center sm:w-36 lg:w-52"
+                title={label}
+            >
+                <p className="truncate type-body font-semibold tabular-nums">
+                    {label}
+                </p>
+            </div>
+            {next && (
+                <Button
+                    asChild
+                    size="icon"
+                    variant="ghost"
+                    className="size-8 shrink-0"
+                >
+                    <Link href={next} aria-label={`Next ${unit}`}>
+                        <ChevronRight />
+                    </Link>
+                </Button>
+            )}
+        </div>
+    );
+}
+
 export function PeriodControls({
     period,
     today,
@@ -114,56 +164,20 @@ export function PeriodControls({
             className="flex min-w-0 items-center justify-end gap-1"
             data-test="period-controls"
         >
-            <div className="flex min-w-0 items-center gap-0.5">
-                <Button
-                    asChild
-                    size="icon"
-                    variant="ghost"
-                    className="size-8 shrink-0"
-                >
-                    <Link
-                        href={href({
-                            unit: navigationUnit,
-                            anchor: moveAnchor(
-                                period.anchor,
-                                navigationUnit,
-                                -1,
-                            ),
-                        })}
-                        aria-label={`Previous ${navigationUnit}`}
-                    >
-                        <ChevronLeft />
-                    </Link>
-                </Button>
-                <div
-                    className="w-28 min-w-0 text-center sm:w-36 lg:w-52"
-                    title={periodLabel}
-                >
-                    <p className="truncate type-body font-semibold tabular-nums">
-                        {periodLabel}
-                    </p>
-                </div>
-                <Button
-                    asChild
-                    size="icon"
-                    variant="ghost"
-                    className="size-8 shrink-0"
-                >
-                    <Link
-                        href={href({
-                            unit: navigationUnit,
-                            anchor: moveAnchor(
-                                period.anchor,
-                                navigationUnit,
-                                1,
-                            ),
-                        })}
-                        aria-label={`Next ${navigationUnit}`}
-                    >
-                        <ChevronRight />
-                    </Link>
-                </Button>
-            </div>
+            <PeriodNavigation
+                unit={navigationUnit}
+                label={periodLabel}
+                href={(direction) =>
+                    href({
+                        unit: navigationUnit,
+                        anchor: moveAnchor(
+                            period.anchor,
+                            navigationUnit,
+                            direction,
+                        ),
+                    })
+                }
+            />
 
             <Button
                 asChild

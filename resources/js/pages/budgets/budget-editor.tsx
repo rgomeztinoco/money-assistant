@@ -30,6 +30,7 @@ import type { Budget } from './index';
 
 export function BudgetEditor({
     budget,
+    categoryId,
     month,
     monthLabel,
     currency,
@@ -37,6 +38,7 @@ export function BudgetEditor({
     onClose,
 }: {
     budget: Budget | null;
+    categoryId?: number;
     month: string;
     monthLabel: string;
     currency: Currency;
@@ -83,6 +85,7 @@ export function BudgetEditor({
                                                 id="budget-category"
                                                 name="category_id"
                                                 options={options}
+                                                defaultValue={categoryId?.toString()}
                                                 allowEmpty={false}
                                                 allowCreate={false}
                                                 aria-invalid={

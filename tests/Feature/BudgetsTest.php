@@ -30,10 +30,41 @@ test('the owner can set a monthly category limit in the reporting month', functi
         ->has('budgets', 1)
         ->where('budgets.0.category.path', 'Groceries')
         ->where('budgets.0.limit_minor', '9007199254740993')
+        ->where('summary.remaining_minor', '9007199254740993')
         ->where('budgets.0.actual_minor', '0')
         ->where('budgets.0.remaining_minor', '9007199254740993')
         ->where('budgets.0.weekly_actuals_minor', ['0', '0', '0', '0', '0'])
         ->has('category_options', 0));
+});
+
+test('a month without limits offers active categories with spending without creating a plan', function () {
+    $this->travelTo(CarbonImmutable::parse('2026-08-13 12:00:00', 'America/Lima'));
+    $owner = User::factory()->create();
+    $categories = Category::factory()->for($owner, 'owner');
+    $food = $categories->create(['name' => 'Food']);
+    $dining = $categories->for($food, 'parent')->create(['name' => 'Dining']);
+    $archived = $categories->create(['name' => 'Travel', 'archived_at' => now()]);
+    $categories->create(['name' => 'Unused']);
+    $transactions = Transaction::factory()->for($owner, 'owner')->pen();
+    $transactions->for($dining)->create(['occurred_on' => '2026-08-01', 'amount_minor' => 5000]);
+    $transactions->refund()->for($food)->create(['occurred_on' => '2026-08-13', 'amount_minor' => 500]);
+    $transactions->for($archived)->create(['occurred_on' => '2026-08-12']);
+    $transactions->for($food)->create(['occurred_on' => '2026-08-14']);
+    $transactions->for($food)->create(['occurred_on' => '2026-07-31']);
+    $transactions->usd()->for($food)->create(['occurred_on' => '2026-08-03']);
+    Transaction::factory()->pen()->for($food)->create(['occurred_on' => '2026-08-03']);
+
+    $this->actingAs($owner)->get('/budgets')->assertInertia(fn (Assert $page) => $page
+        ->has('budgets', 0)
+        ->where('summary.limit_minor', null)
+        ->where('summary.remaining_minor', null)
+        ->where('summary.actual_minor', '4500')
+        ->where('summary.weekly_actuals_minor', ['5000', '0', '-500', '0', '0', '0'])
+        ->where('starting_categories', [
+            ['id' => $food->id, 'path' => 'Food', 'actual_minor' => '4500'],
+            ['id' => $dining->id, 'path' => 'Food > Dining', 'actual_minor' => '5000'],
+        ]));
+    $this->assertDatabaseCount('budgets', 0);
 });
 
 test('budgeted categories show monthly and clipped weekly net spending using report allocations', function () {
@@ -86,16 +117,31 @@ test('budgeted categories show monthly and clipped weekly net spending using rep
             ['date_from' => '2026-08-31', 'date_to' => '2026-08-31'],
         ])
         ->has('budgets', 3)
+        ->has('starting_categories', 0)
+        ->where('summary.limit_minor', '5500')
+        ->where('summary.actual_minor', '650')
+        ->where('summary.remaining_minor', '4850')
+        ->where('summary.weekly_actuals_minor', ['6000', '4900', '750', '-12000', '0', '1000'])
         ->where('budgets.0.category.path', 'Food')
         ->where('budgets.0.actual_minor', '650')
         ->where('budgets.0.remaining_minor', '-150')
         ->where('budgets.0.weekly_actuals_minor', ['6000', '4900', '750', '-12000', '0', '1000'])
         ->where('budgets.1.category.path', 'Food > Dining')
+        ->where('budgets.1.category.id', $dining->id)
+        ->where('budgets.1.category.parent_budget_id', fn ($id) => $id !== null)
         ->where('budgets.1.actual_minor', '-5100')
         ->where('budgets.1.remaining_minor', '8100')
         ->where('budgets.1.weekly_actuals_minor', ['2000', '4900', '0', '-12000', '0', '0'])
         ->where('budgets.2.category.path', 'Transport')
         ->where('budgets.2.actual_minor', '0'));
+
+    $foodLimit = Budget::query()->where('category_id', $food->id)->sole();
+    $this->delete("/budgets/{$foodLimit->id}")->assertRedirect();
+    $this->get('/budgets?month=2026-08&currency=PEN')->assertInertia(fn (Assert $page) => $page
+        ->where('budgets.0.category.parent_budget_id', null)
+        ->where('summary.limit_minor', '8000')
+        ->where('summary.actual_minor', '-5100')
+        ->where('summary.remaining_minor', '13100'));
 });
 
 test('calendar months and currencies have independent limits and include actuals through reporting today', function () {
