@@ -1,5 +1,5 @@
 import { ArrowDownLeft, ArrowUpRight, MoreHorizontal } from 'lucide-react';
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 import { DateText } from '@/components/date-time';
 import { Button } from '@/components/ui/button';
 import {
@@ -35,9 +35,8 @@ export type TransactionAction =
 
 export function TransactionTable<T extends TransactionTableRow>({
     transactions,
-    total,
-    page,
-    onPageChange,
+    pagination,
+    scrollRef,
     onAction,
     supportsDebtAction = false,
     onBeforeOpen,
@@ -46,9 +45,12 @@ export function TransactionTable<T extends TransactionTableRow>({
     expanded = false,
 }: {
     transactions: T[];
-    total: number;
-    page: number;
-    onPageChange: (page: number) => void;
+    pagination?: {
+        total: number;
+        page: number;
+        onPageChange: (page: number) => void;
+    };
+    scrollRef?: Ref<HTMLDivElement>;
     onAction: (transaction: T, action: TransactionAction) => void;
     supportsDebtAction?: boolean;
     onBeforeOpen?: () => void;
@@ -56,7 +58,7 @@ export function TransactionTable<T extends TransactionTableRow>({
     rowTestId?: (transaction: T) => string;
     expanded?: boolean;
 }) {
-    const lastPage = Math.max(1, Math.ceil(total / 50));
+    const lastPage = Math.max(1, Math.ceil((pagination?.total ?? 0) / 50));
 
     return (
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -71,6 +73,7 @@ export function TransactionTable<T extends TransactionTableRow>({
                 </div>
             ) : (
                 <div
+                    ref={scrollRef}
                     className="max-h-[calc(100dvh-16rem)] min-h-0 min-w-0 flex-1 overflow-auto"
                     data-test="breakdown-transactions-scroll"
                 >
@@ -303,33 +306,39 @@ export function TransactionTable<T extends TransactionTableRow>({
                     </table>
                 </div>
             )}
-            <div className="flex shrink-0 items-center justify-between gap-2 border-t px-4 py-3 type-meta">
-                <span>
-                    Page {page} of {lastPage}
-                </span>
-                {total > 50 && (
-                    <div className="flex items-center gap-2">
-                        <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            disabled={page <= 1}
-                            onClick={() => onPageChange(page - 1)}
-                        >
-                            Previous
-                        </Button>
-                        <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            disabled={page >= lastPage}
-                            onClick={() => onPageChange(page + 1)}
-                        >
-                            Next
-                        </Button>
-                    </div>
-                )}
-            </div>
+            {pagination && (
+                <div className="flex shrink-0 items-center justify-between gap-2 border-t px-4 py-3 type-meta">
+                    <span>
+                        Page {pagination.page} of {lastPage}
+                    </span>
+                    {lastPage > 1 && (
+                        <div className="flex items-center gap-2">
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                disabled={pagination.page <= 1}
+                                onClick={() =>
+                                    pagination.onPageChange(pagination.page - 1)
+                                }
+                            >
+                                Previous
+                            </Button>
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                disabled={pagination.page >= lastPage}
+                                onClick={() =>
+                                    pagination.onPageChange(pagination.page + 1)
+                                }
+                            >
+                                Next
+                            </Button>
+                        </div>
+                    )}
+                </div>
+            )}
         </div>
     );
 }

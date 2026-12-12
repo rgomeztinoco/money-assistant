@@ -6,12 +6,14 @@ import type {
 } from './types';
 
 function normalizeMerchant(description: string): string {
-    return description
+    const merchantKey = description
         .normalize('NFKC')
         .toLowerCase()
         .replace(/\p{P}+/gu, ' ')
         .replace(/\s+/gu, ' ')
         .trim();
+
+    return merchantKey || description;
 }
 
 function hasSpendingContribution(transaction: BreakdownTransaction): boolean {

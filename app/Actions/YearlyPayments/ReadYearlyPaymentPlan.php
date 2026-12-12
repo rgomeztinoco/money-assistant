@@ -18,7 +18,7 @@ use Carbon\CarbonImmutable;
 final class ReadYearlyPaymentPlan
 {
     /** @return Plan */
-    public function handle(User $owner): array
+    public function handle(User $owner, int $upcomingDays = 30): array
     {
         $timezone = config('app.reporting_timezone');
         $today = CarbonImmutable::now($timezone)->startOfDay();
@@ -58,10 +58,11 @@ final class ReadYearlyPaymentPlan
             $combined = [...$this->target($annual, Currency::Pen), 'status' => 'available', 'unavailable_reason' => null];
         }
 
+        $upcomingThrough = $today->addDays($upcomingDays)->toDateString();
         $upcoming = array_values(array_filter($commitments, fn (array $payment): bool => $payment['is_active']
             && $payment['next_due_on'] !== null
             && $payment['next_due_on'] >= $today->toDateString()
-            && $payment['next_due_on'] <= $today->addDays(30)->toDateString()));
+            && $payment['next_due_on'] <= $upcomingThrough));
         usort($upcoming, fn (array $left, array $right): int => [$left['next_due_on'], $left['id']] <=> [$right['next_due_on'], $right['id']]);
 
         return [
@@ -76,7 +77,7 @@ final class ReadYearlyPaymentPlan
                 'target_scope' => 'One full annual cycle of all active commitments, including cushions, in each currency.',
                 'monthly_rounding' => 'Divide the aggregate annual target by 12 and round upward to the next minor unit.',
                 'conversion_rounding' => 'Convert the aggregate USD annual target at the manual PEN per USD rate, add PEN, and round upward once to PEN minor units. Derive the monthly recommendation from that rounded annual estimate.',
-                'due_dates' => 'Month/day repeats every year and selects upcoming active payments through 30 days ahead. February 29 falls on February 28 in non-leap years. Dates do not affect targets.',
+                'due_dates' => "Month/day repeats every year and selects upcoming active payments through {$upcomingDays} days ahead. February 29 falls on February 28 in non-leap years. Dates do not affect targets.",
                 'planning_only' => 'Planning targets do not represent money saved, bills paid, or money safe to spend today.',
             ],
         ];

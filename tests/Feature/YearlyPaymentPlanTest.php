@@ -87,9 +87,11 @@ test('Home shows upcoming active payments in the reporting timezone independentl
     $this->travelTo(CarbonImmutable::parse('2026-10-09 02:00:00', 'UTC'));
     $owner = User::factory()->create();
     $today = YearlyPayment::factory()->for($owner, 'owner')->create(['due_month_day' => '10-08']);
-    $boundary = YearlyPayment::factory()->for($owner, 'owner')->create(['due_month_day' => '11-07']);
+    $lastInShortlist = YearlyPayment::factory()->for($owner, 'owner')->create(['due_month_day' => '11-07']);
     $sameDate = YearlyPayment::factory()->for($owner, 'owner')->create(['due_month_day' => '10-08']);
-    foreach (['10-07', '11-08', null, '01-01'] as $due) {
+    $firstPastShortlist = YearlyPayment::factory()->for($owner, 'owner')->create(['due_month_day' => '11-08']);
+    $lastOnHome = YearlyPayment::factory()->for($owner, 'owner')->create(['due_month_day' => '01-06']);
+    foreach (['10-07', null, '01-07'] as $due) {
         YearlyPayment::factory()->for($owner, 'owner')->create(['due_month_day' => $due]);
     }
     YearlyPayment::factory()->for($owner, 'owner')->paused()->create(['due_month_day' => '10-08']);
@@ -100,17 +102,20 @@ test('Home shows upcoming active payments in the reporting timezone independentl
             ->where('primary', null)
             ->where('yearly_payment_plan.calculation_date', '2026-10-08')
             ->where('yearly_payment_plan.timezone', 'America/Lima')
-            ->has('yearly_payment_plan.upcoming_commitments', 3)
+            ->has('yearly_payment_plan.upcoming_commitments', 5)
             ->where('yearly_payment_plan.upcoming_commitments.0.id', $today->id)
             ->where('yearly_payment_plan.upcoming_commitments.1.id', $sameDate->id)
-            ->where('yearly_payment_plan.upcoming_commitments.2.id', $boundary->id)
-            ->where('yearly_payment_plan.native_targets.0.annual_target_minor', '1680000'));
+            ->where('yearly_payment_plan.upcoming_commitments.2.id', $lastInShortlist->id)
+            ->where('yearly_payment_plan.upcoming_commitments.3.id', $firstPastShortlist->id)
+            ->where('yearly_payment_plan.upcoming_commitments.4.id', $lastOnHome->id)
+            ->where('yearly_payment_plan.upcoming_commitments.4.next_due_on', '2027-01-06')
+            ->where('yearly_payment_plan.native_targets.0.annual_target_minor', '1920000'));
 
-    $this->travel(32)->days();
     $this->get(route('yearly_payments.index'))->assertInertia(fn (Assert $page) => $page
-        ->where('plan.upcoming_commitments', [])
-        ->where('plan.native_targets.0.annual_target_minor', '1680000')
-        ->where('plan.native_targets.0.monthly_recommendation_minor', '140000'));
+        ->has('plan.upcoming_commitments', 3)
+        ->where('plan.upcoming_commitments.2.id', $lastInShortlist->id)
+        ->where('plan.native_targets.0.annual_target_minor', '1920000')
+        ->where('plan.native_targets.0.monthly_recommendation_minor', '160000'));
     expect($today->fresh())->due_month_day->toBe('10-08')->is_active->toBeTrue();
 });
 
@@ -219,7 +224,9 @@ test('planning changes including due dates never alter confirmed Transactions or
         ])
         ->where('yearly_payment_plan.native_targets.0.annual_target_minor', '240000')
         ->where('yearly_payment_plan.native_targets.0.monthly_recommendation_minor', '20000')
-        ->where('yearly_payment_plan.upcoming_commitments', []));
+        ->has('yearly_payment_plan.upcoming_commitments', 1)
+        ->where('yearly_payment_plan.upcoming_commitments.0.id', $payment->id)
+        ->where('yearly_payment_plan.upcoming_commitments.0.next_due_on', '2027-01-01'));
 
     expect(Transaction::query()->get()->toArray())->toBe($before);
 });

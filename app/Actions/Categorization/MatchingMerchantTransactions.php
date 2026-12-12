@@ -89,7 +89,7 @@ final class MatchingMerchantTransactions
 
     private function matches(Transaction $transaction, string $merchantKey): bool
     {
-        return $this->merchantNormalizer->normalize($transaction->description)
+        return $this->merchantNormalizer->normalizeOrNull($transaction->description)
             === $merchantKey;
     }
 }

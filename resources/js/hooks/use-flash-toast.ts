@@ -14,10 +14,10 @@ export function useFlashToast(
             if (data) {
                 const action = data.action;
 
-                toast[data.type](
-                    data.message,
-                    action === undefined
-                        ? undefined
+                toast[data.type](data.message, {
+                    description: data.description,
+                    ...(action === undefined
+                        ? {}
                         : {
                               duration: Infinity,
                               closeButton: true,
@@ -28,8 +28,8 @@ export function useFlashToast(
                                           : 'Apply to previous',
                                   onClick: () => onAction(action),
                               },
-                          },
-                );
+                          }),
+                });
             }
         });
     }, [onAction]);

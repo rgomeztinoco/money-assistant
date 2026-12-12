@@ -146,6 +146,8 @@ test('the Transaction editor derives debt operations from the recorded money dir
         ->select('#transaction-kind', 'debt')->assertMissing('#transaction-direction')->assertMissing('#transaction-debt-operation')
         ->select('#transaction-debt', (string) $other->id)->assertValue('input[name="debt_entry_kind"]', $operation === 'funding' ? 'repayment' : 'funding')
         ->select('#transaction-debt', (string) $debt->id)->assertSeeIn('#transaction-debt-direction', $label)
+        ->assertAttribute('#transaction-debt', 'aria-describedby', 'transaction-debt-direction')
+        ->assertMissing('#transaction-amount[aria-describedby="transaction-debt-direction"]')
         ->assertValue('input[name="direction"]', $direction)->assertValue('input[name="debt_entry_kind"]', $operation)
         ->press('Save Transaction')->assertSee('Transaction updated.')->assertMissing('[role="dialog"]')->assertNoJavaScriptErrors();
 
@@ -203,7 +205,10 @@ test('owner confirms interest on an existing payment and plans full monthly repa
     $page = visit('/debts/'.$debt->id)->resize(1280, 900);
     $page->press('Edit debt')->fill('#debt-target', '200.00')->click('[role="dialog"] button[type="submit"]')->assertMissing('[role="dialog"]')->assertSee('S/ 200.00 target')
         ->click('header button:has-text("Record operation")')->assertVisible('#entry-kind')->select('#entry-kind', 'interest_charge')->fill('#entry-amount', '30.00')->fill('#entry-date', '2026-08-04')->fill('#entry-detail', 'Confirmed bank interest')->screenshot(filename: 'debts-258-charge-form')->click('[role="dialog"] button[type="submit"]')->assertMissing('[role="dialog"]')->assertSee('S/ 1,030.00')->assertSee('Interest charge');
-    $page->click('header button:has-text("Record operation")')->assertVisible('#entry-kind')->select('#debt-interest-charge', '1')->select('#entry-kind', 'funding')->select('#entry-kind', 'repayment')->assertSelected('#debt-interest-charge', '1')->screenshot(filename: 'debts-258-retained-interest-selector')->select('#debt-interest-charge', '0')->click('#entry-transaction')->click('[data-test="debt-transaction-'.$payment->id.'"]')->fill('#debt-principal', '169.99')->fill('#debt-interest', '30.00')->click('[role="dialog"] button[type="submit"]')->assertSee('Principal plus interest must equal the full posted amount.')
+    $page->click('header button:has-text("Record operation")')->assertVisible('#entry-kind')
+        ->assertSeeIn('label[for="debt-interest-charge"]', 'Is this interest already in the recorded debt balance?')
+        ->assertSeeIn('#debt-interest-charge-description', 'The charge stays in debt history if you edit or void the payment.')
+        ->select('#debt-interest-charge', '1')->select('#entry-kind', 'funding')->select('#entry-kind', 'repayment')->assertSelected('#debt-interest-charge', '1')->screenshot(filename: 'debts-258-retained-interest-selector')->select('#debt-interest-charge', '0')->click('#entry-transaction')->click('[data-test="debt-transaction-'.$payment->id.'"]')->fill('#debt-principal', '169.99')->fill('#debt-interest', '30.00')->click('[role="dialog"] button[type="submit"]')->assertSee('Principal plus interest must equal the full posted amount.')
         ->fill('#debt-principal', '170.00')->screenshot(filename: 'debts-258-payment-form')->click('[role="dialog"] button[type="submit"]')->assertMissing('[role="dialog"]')->assertSee('S/ 830.00')->assertSee('Principal S/ 170.00')->assertSee('Interest S/ 30.00')->assertNoJavaScriptErrors()->screenshot(filename: 'debts-258-history');
     visit('/?period=custom&date_from=2026-08-01&date_to=2026-08-31')->resize(1280, 900)->assertSeeIn('[data-test="home-debt-summary"]', 'S/ 830.00')->assertNoJavaScriptErrors()->screenshot(filename: 'debts-258-home');
     visit('/debts')->resize(1280, 900)->assertSee('Monthly target')->assertSee('S/ 200.00')->assertSee('paid this month')->assertNoJavaScriptErrors()->screenshot(filename: 'debts-258-targets-index');

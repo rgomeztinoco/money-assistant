@@ -2,6 +2,7 @@
 
 use App\Actions\Breakdown\ReadBreakdown;
 use App\Actions\Ledger\ReadReviewQueue;
+use App\Actions\ReceiptReconciliation\SaveReceiptBreakdown;
 use App\Actions\StatementImports\ReadStatementImport;
 use App\Actions\StatementImports\StatementImportWorkflow;
 use App\CategoryAssignmentProvenance;
@@ -26,6 +27,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Process;
+use Inertia\Testing\AssertableInertia as Assert;
 use Symfony\Component\Process\Exception\ProcessTimedOutException;
 use Symfony\Component\Process\Process as SymfonyProcess;
 use Tests\Support\ConcurrentStatementImportConfirmation;
@@ -394,10 +396,16 @@ test('WARDA rows map to Savings transactions reports and the selected Category',
         ]);
 });
 
-test('missing or archived special Categories leave BCP fees and taxes Uncategorized', function () {
+test('missing or archived special Categories leave BCP fees and taxes Uncategorized even with matching Merchant Rules', function () {
     $owner = User::factory()->create();
-    $savings = Category::factory()->for($owner, 'owner')->create(['name' => 'Savings']);
+    $ruleCategory = Category::factory()->for($owner, 'owner')->create(['name' => 'Other']);
     Category::factory()->for($owner, 'owner')->archived()->create(['name' => 'Bank Fees']);
+    foreach (['IMPUESTO ITF', 'MANT. CUENTA'] as $merchant) {
+        MerchantRule::factory()->for($owner, 'owner')->for($ruleCategory, 'category')->create([
+            'merchant' => $merchant,
+            'merchant_key' => app(MerchantNormalizer::class)->normalize($merchant),
+        ]);
+    }
     $statementText = str_replace(
         'Pago YAPE a 123456',
         str_pad('MANT. CUENTA', 18),
@@ -583,16 +591,26 @@ test('confirmation requires a real kind instead of duplicating an already record
         ->and(Transaction::query()->doesntExist())->toBeTrue();
 });
 
-test('Interbank confirmation isolates non-spending movements from reports rules and review counts', function () {
+test('Interbank confirmation applies Merchant Rules to newly created purchases and refunds using the confirmed values', function () {
     $owner = User::factory()->create();
     $merchantRuleCategory = Category::factory()->for($owner, 'owner')->create();
-    MerchantRule::factory()
-        ->for($owner, 'owner')
-        ->for($merchantRuleCategory, 'category')
-        ->create([
-            'merchant' => 'Grocery',
-            'merchant_key' => app(MerchantNormalizer::class)->normalize('Grocery'),
-        ]);
+    $rules = [];
+    foreach ([
+        ['Grocery', 'spending', 'PEN'],
+        ['Online Merchant', 'refund', 'USD'],
+        ['Mercado Pago', null, null],
+    ] as [$merchant, $kind, $currency]) {
+        $rules[$merchant] = MerchantRule::factory()
+            ->for($owner, 'owner')
+            ->for($merchantRuleCategory, 'category')
+            ->create([
+                'merchant' => $merchant,
+                'merchant_key' => app(MerchantNormalizer::class)->normalize($merchant),
+                'transaction_kind' => $kind,
+                'currency' => $currency,
+            ]);
+
+    }
     $pdf = SyntheticPdf::fromText(interbankStatementText());
     $workflow = app(StatementImportWorkflow::class);
     $preview = $workflow->preview(
@@ -602,7 +620,10 @@ test('Interbank confirmation isolates non-spending movements from reports rules 
     $confirmation = confirmationPayload($preview);
     $confirmation['movements'][0]['classification'] = 'transfer';
     $confirmation['movements'][3]['classification'] = 'refund';
+    $confirmation['movements'][3]['description'] = 'Online, Merchant';
     $confirmation['movements'][4]['classification'] = 'transfer';
+
+    expect(Transaction::query()->doesntExist())->toBeTrue();
 
     $import = $workflow->confirm(
         $owner,
@@ -624,12 +645,10 @@ test('Interbank confirmation isolates non-spending movements from reports rules 
         ->and(Transaction::query()->whereBelongsTo($owner, 'owner')->where('kind', 'spending')->count())->toBe(2)
         ->and(Transaction::query()->whereBelongsTo($owner, 'owner')->where('kind', 'refund')->count())->toBe(1)
         ->and(Transaction::query()->whereBelongsTo($owner, 'owner')->where('kind', 'transfer')->count())->toBe(3)
-        ->and(Transaction::query()->whereBelongsTo($owner, 'owner')->whereNull('category_id')->count())->toBe(6)
-        ->and(Transaction::query()->whereBelongsTo($owner, 'owner')->whereNull('category_assignment_provenance')->count())->toBe(6)
-        ->and(Transaction::query()->whereBelongsTo($owner, 'owner')->whereNull('merchant_rule_id')->count())->toBe(6)
+        ->and(Transaction::query()->whereBelongsTo($owner, 'owner')->whereNull('category_id')->count())->toBe(4)
         ->and($breakdown['summary']['PEN']['net_spending_minor'])->toBe('2200')
         ->and($breakdown['summary']['USD']['net_spending_minor'])->toBe('-1000')
-        ->and($reviewQueue['unresolved_category_count'])->toBe(3)
+        ->and($reviewQueue['unresolved_category_count'])->toBe(1)
         ->and($reviewQueue['unresolved_field_count'])->toBe(0)
         ->and($reviewQueue['unresolved_refund_relationship_count'])->toBe(0)
         ->and($importDetails['summary']['PEN'])->toMatchArray([
@@ -643,10 +662,100 @@ test('Interbank confirmation isolates non-spending movements from reports rules 
         ])
         ->and($importDetails['summary']['USD']['refunds_minor'])->toBe('1000');
 
-    expect(Transaction::query()->whereBelongsTo($owner, 'owner')->get())
-        ->each(fn ($transaction) => $transaction
-            ->category_assignment_provenance->toBeNull()
-            ->merchant_rule_id->toBeNull());
+    foreach (['Grocery' => 'Grocery', 'Online, Merchant' => 'Online Merchant'] as $description => $merchant) {
+        expect($import->movements->firstWhere('description', $description)->transaction)
+            ->category_id->toBe($merchantRuleCategory->id)
+            ->category_assignment_provenance->toBe(CategoryAssignmentProvenance::MerchantRule)
+            ->merchant_rule_id->toBe($rules[$merchant]->id);
+    }
+
+    expect($import->movements->firstWhere('description', 'Mercado Pago')->transaction->merchant_rule_id)->toBeNull();
+});
+
+test('confirmation still imports a Purchase whose description has no searchable merchant text', function () {
+    $owner = User::factory()->create();
+    $category = Category::factory()->for($owner, 'owner')->create();
+    $pdf = SyntheticPdf::fromText(interbankStatementText());
+    $workflow = app(StatementImportWorkflow::class);
+    $preview = $workflow->preview($owner, UploadedFile::fake()->createWithContent('preview.pdf', $pdf));
+    $confirmation = confirmationPayload($preview);
+    $confirmation['movements'][2]['description'] = '---';
+
+    $import = $workflow->confirm($owner, UploadedFile::fake()->createWithContent('confirm.pdf', $pdf), $confirmation);
+    $breakdown = app(ReadBreakdown::class)->handle($owner, [
+        'period' => 'custom',
+        'date_from' => '2026-01-01',
+        'date_to' => '2026-02-28',
+    ]);
+    $transaction = $import->movements->firstWhere('description', '---')->transaction;
+    $otherPurchase = $import->movements->firstWhere('description', 'SEGURO DESGRAVAMEN')->transaction;
+
+    expect($transaction)
+        ->description->toBe('---')
+        ->category_id->toBeNull()
+        ->merchant_rule_id->toBeNull()
+        ->and(collect($breakdown['transaction_days'])->pluck('transactions')->collapse()->firstWhere('id', $transaction->id))
+        ->toMatchArray(['description' => '---', 'merchant_match_count' => 0]);
+
+    $trends = $this->actingAs($owner)->get(route('trends.index', ['period' => 'month', 'anchor' => '2026-01-20', 'currency' => 'PEN']))
+        ->assertOk()
+        ->inertiaProps('findings');
+    expect(collect($trends)->pluck('merchant'))->toContain('---');
+
+    $this->getJson(route('merchant_rules.matches', ['merchant' => $otherPurchase->description]))
+        ->assertOk()->assertJsonPath('count', 1);
+    $this->getJson(route('merchant_rules.matches', ['merchant' => $transaction->description]))
+        ->assertUnprocessable()->assertJsonValidationErrors('merchant');
+    $this->get(route('merchant_rules.index', ['transaction' => $transaction->id]))
+        ->assertInertia(fn (Assert $page) => $page
+            ->where('prefill.transaction_id', $transaction->id)
+            ->where('prefill.merchant', '---')
+            ->where('prefill.merchant_key', null));
+
+    $classification = ['category_id' => $category->id, 'apply_to_matching' => true];
+    $this->putJson(route('breakdown.transactions.classification.update', $transaction), $classification)
+        ->assertUnprocessable()->assertJsonValidationErrors('apply_to_matching');
+    $this->put(route('breakdown.transactions.classification.update', $otherPurchase), $classification)
+        ->assertSessionHasNoErrors();
+
+    expect($otherPurchase->refresh()->category_id)->toBe($category->id)
+        ->and($transaction->refresh()->category_id)->toBeNull();
+});
+
+test('statement confirmation leaves the linked Transaction and its Category split intact when a Merchant Rule matches', function () {
+    $owner = User::factory()->create();
+    $rule = MerchantRule::factory()->for($owner, 'owner')->create([
+        'merchant' => 'Grocery',
+        'merchant_key' => app(MerchantNormalizer::class)->normalize('Grocery'),
+    ]);
+    $transaction = Transaction::factory()->for($owner, 'owner')->spending()->pen()->create([
+        'occurred_on' => '2026-01-20',
+        'amount_minor' => 2000,
+        'description' => 'Grocery',
+        'instrument_label' => 'Interbank Amex',
+        'instrument_last_four' => '1234',
+    ]);
+    $split = app(SaveReceiptBreakdown::class)->handle($owner, $transaction, [[
+        'description' => 'Groceries',
+        'quantity' => '1',
+        'unit_price_minor' => 2000,
+        'line_total_minor' => 2000,
+        'category_id' => $rule->category_id,
+    ]]);
+    $pdf = SyntheticPdf::fromText(interbankStatementText());
+    $workflow = app(StatementImportWorkflow::class);
+    $preview = $workflow->preview($owner, UploadedFile::fake()->createWithContent('preview.pdf', $pdf));
+    $import = $workflow->confirm($owner, UploadedFile::fake()->createWithContent('confirm.pdf', $pdf), confirmationPayload($preview));
+
+    $movement = $import->movements->firstWhere('description', 'Grocery');
+
+    expect($movement->source_row_id)->toBe($preview->movements[2]->sourceRowId)
+        ->and($movement->resolution->value)->toBe('linked')
+        ->and($movement->transaction_id)->toBe($transaction->id)
+        ->and($transaction->refresh()->category_id)->toBeNull()
+        ->and($transaction->merchant_rule_id)->toBeNull()
+        ->and($transaction->receiptBreakdown->getKey())->toBe($split->getKey())
+        ->and($transaction->receiptBreakdown->lineItems()->sole()->category_id)->toBe($rule->category_id);
 });
 
 test('linked Transaction edits and retained void state preserve the immutable confirmed Interbank movement', function () {

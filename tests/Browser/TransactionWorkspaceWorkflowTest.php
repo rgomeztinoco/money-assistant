@@ -109,6 +109,7 @@ test('Transactions can classify a row from the Category dropdown', function () {
         ->click('[aria-label="Category for Corner store"]')
         ->click('@category-'.$transaction->id.'-option-'.$category->id)
         ->assertSee('Classification updated.')
+        ->assertNotPresent('[data-sonner-toast] [data-description]')
         ->assertSee('Groceries')
         ->assertNoJavaScriptErrors();
 

@@ -104,7 +104,7 @@ type CategoryGroup = {
 type RulePrefill = {
     transaction_id: number;
     merchant: string;
-    merchant_key: string;
+    merchant_key: string | null;
     transaction_kind: 'spending' | 'refund';
     currency: 'PEN' | 'USD';
 };

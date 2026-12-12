@@ -115,10 +115,11 @@ final class StatementMovementMatcher
         $transactionKind = $movement->classification->transactionKind();
         $transferPurpose = $movement->classification->transferPurpose();
         $isCardPayment = $movement->classification === StatementMovementClassification::CardPayment;
-        $candidates = $transactions->map(function (Transaction $transaction) use ($preview, $movement, $isCardPayment, $transactionKind, $transferPurpose): ?array {
-            $descriptionMatches = $this->merchantNormalizer->normalize($transaction->description)
-                === $this->merchantNormalizer->normalize($movement->description);
-            $descriptionResembles = $this->descriptionsResemble($transaction->description, $movement->description);
+        $movementKey = $this->merchantNormalizer->normalizeOrNull($movement->description);
+        $candidates = $transactions->map(function (Transaction $transaction) use ($preview, $movement, $movementKey, $isCardPayment, $transactionKind, $transferPurpose): ?array {
+            $transactionKey = $this->merchantNormalizer->normalizeOrNull($transaction->description);
+            $descriptionMatches = $transactionKey !== null && $transactionKey === $movementKey;
+            $descriptionResembles = $this->descriptionsResemble($transactionKey, $movementKey);
             $lastFourMatches = $preview->instrumentLastFour !== null
                 && $transaction->instrument_last_four !== null
                 && hash_equals($preview->instrumentLastFour, $transaction->instrument_last_four);
@@ -261,10 +262,14 @@ final class StatementMovementMatcher
         );
     }
 
-    private function descriptionsResemble(string $left, string $right): bool
+    private function descriptionsResemble(?string $leftKey, ?string $rightKey): bool
     {
-        $left = Str::transliterate($this->merchantNormalizer->normalize($left));
-        $right = Str::transliterate($this->merchantNormalizer->normalize($right));
+        if ($leftKey === null || $rightKey === null) {
+            return false;
+        }
+
+        $left = Str::transliterate($leftKey);
+        $right = Str::transliterate($rightKey);
 
         if ($left === $right) {
             return true;

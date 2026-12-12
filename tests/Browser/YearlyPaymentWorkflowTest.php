@@ -61,6 +61,30 @@ test('yearly payment forms add edit pause resume and update the planning assumpt
     $this->assertDatabaseHas('yearly_payment_settings', ['user_id' => $owner->id, 'pen_per_usd' => '3.7500']);
 });
 
+test('the yearly payment planner shows full-year native targets and adds the PEN estimate once a rate is set', function () {
+    $owner = User::factory()->create();
+    YearlyPayment::factory()->for($owner, 'owner')->create(['amount_minor' => 120000, 'cushion_minor' => 12000]);
+    YearlyPayment::factory()->for($owner, 'owner')->create(['amount_minor' => 12000, 'currency' => 'USD']);
+    YearlyPayment::factory()->for($owner, 'owner')->paused()->create(['amount_minor' => 90000, 'currency' => 'USD']);
+    $this->actingAs($owner);
+
+    $annual = '[data-test="yearly-payments-annual-target"]';
+    $monthly = '[data-test="yearly-payments-monthly-plan"]';
+
+    visit('/yearly-payments')
+        ->assertSee('Full-year target')
+        ->assertSeeIn($annual, 'S/ 1,320.00')
+        ->assertSeeIn($annual, '$ 120.00')
+        ->assertSeeIn($monthly, 'S/ 110.00')
+        ->assertSeeIn($monthly, '$ 10.00')
+        ->click("{$annual} button")
+        ->fill('#planning-rate', '3.7500')
+        ->press('Save planning rate')
+        ->assertSeeIn($annual, 'S/ 1,770.00')
+        ->assertSeeIn($monthly, 'S/ 147.50')
+        ->assertNoJavaScriptErrors();
+});
+
 test('the mobile planner opens the editor and keeps exact values when validation fails', function () {
     $owner = User::factory()->create();
     YearlyPayment::factory()->for($owner, 'owner')->create(['name' => 'Annual insurance', 'amount_minor' => 9007199254740993, 'cushion_minor' => 9007199254740993]);

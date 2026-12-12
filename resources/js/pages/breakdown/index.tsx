@@ -1,6 +1,7 @@
 import { Head, router } from '@inertiajs/react';
 import { CircleAlert, CircleCheck, Filter, X } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { RefObject } from 'react';
 import { CurrencyFilter } from '@/components/currency-filter';
 import { PeriodControls } from '@/components/period-controls';
 import { SourceCoverage } from '@/components/source-coverage';
@@ -420,6 +421,7 @@ function MerchantRanking({ props }: { props: BreakdownProps }) {
 function useBreakdownTransactions(
     props: BreakdownProps,
     onAction: (transactionId: number, action: TransactionAction) => void,
+    scrollRef: RefObject<HTMLDivElement | null>,
 ) {
     const [search, setSearch] = useState('');
     const [appliedFilters, setAppliedFilters] =
@@ -428,7 +430,7 @@ function useBreakdownTransactions(
             amount_max: null,
             kinds: [],
         });
-    const scopeKey = [
+    const scopeKey = JSON.stringify([
         props.currency_filter,
         props.period.date_from,
         props.period.date_to,
@@ -437,10 +439,13 @@ function useBreakdownTransactions(
         props.filters.focus,
         props.filters.merchant,
         props.filters.attention,
-    ].join(':');
+    ]);
 
-    const [pageState, setPageState] = useState({ scopeKey, page: 1 });
-    const page = pageState.scopeKey === scopeKey ? pageState.page : 1;
+    useLayoutEffect(() => {
+        if (scrollRef.current) {
+            scrollRef.current.scrollTop = 0;
+        }
+    }, [scopeKey, search, appliedFilters, scrollRef]);
 
     const transactions = props.transaction_days.flatMap(
         (day) => day.transactions,
@@ -483,27 +488,14 @@ function useBreakdownTransactions(
                 search={search}
                 filters={appliedFilters}
                 instantSearch
-                onSearch={(value) => {
-                    setSearch(value);
-                    setPageState({ scopeKey, page: 1 });
-                }}
-                onApply={(filters) => {
-                    setAppliedFilters(filters);
-                    setPageState({ scopeKey, page: 1 });
-                }}
+                onSearch={setSearch}
+                onApply={setAppliedFilters}
             />
         ),
         table: (
             <TransactionTable
-                transactions={filteredTransactions.slice(
-                    (page - 1) * 50,
-                    page * 50,
-                )}
-                total={filteredTransactions.length}
-                page={page}
-                onPageChange={(nextPage) =>
-                    setPageState({ scopeKey, page: nextPage })
-                }
+                transactions={filteredTransactions}
+                scrollRef={scrollRef}
                 onAction={(transaction, action) =>
                     onAction(transaction.id, action)
                 }
@@ -526,19 +518,20 @@ function useBreakdownTransactions(
 }
 
 export default function BreakdownIndex(pageProps: BreakdownProps) {
-    const props = filterBreakdown(pageProps);
+    const props = useMemo(() => filterBreakdown(pageProps), [pageProps]);
     const [activeAction, setActiveAction] = useState<TransactionAction>('edit');
     const [closingAction, setClosingAction] = useState(false);
-    const tableScroll = useRef<number | null>(null);
+    const tableScroll = useRef<HTMLDivElement>(null);
+    const editorScroll = useRef<{ page: number; table: number } | null>(null);
     const transactionList = useBreakdownTransactions(
         props,
         (transactionId, action) => {
             setClosingAction(false);
             setActiveAction(action);
-            tableScroll.current =
-                document.querySelector<HTMLElement>(
-                    '[data-test="breakdown-transactions-scroll"]',
-                )?.scrollTop ?? null;
+            editorScroll.current = {
+                page: window.scrollY,
+                table: tableScroll.current?.scrollTop ?? 0,
+            };
             router.visit(
                 selectionUrl({
                     currencyFilter: props.currency_filter,
@@ -553,6 +546,7 @@ export default function BreakdownIndex(pageProps: BreakdownProps) {
                 { preserveScroll: true, preserveState: true },
             );
         },
+        tableScroll,
     );
     const selectedCategory = selectedCategoryLabel(props);
     const selectedTransaction = props.transaction_days
@@ -593,18 +587,17 @@ export default function BreakdownIndex(pageProps: BreakdownProps) {
             onError: () => setClosingAction(false),
             onCancel: () => setClosingAction(false),
             onFinish: () => {
-                if (tableScroll.current !== null) {
-                    const position = tableScroll.current;
-                    requestAnimationFrame(() => {
-                        const table = document.querySelector<HTMLElement>(
-                            '[data-test="breakdown-transactions-scroll"]',
-                        );
+                const position = editorScroll.current;
+                editorScroll.current = null;
 
-                        if (table) {
-                            table.scrollTop = position;
+                if (position !== null) {
+                    requestAnimationFrame(() => {
+                        window.scrollTo(0, position.page);
+
+                        if (tableScroll.current) {
+                            tableScroll.current.scrollTop = position.table;
                         }
                     });
-                    tableScroll.current = null;
                 }
             },
         });

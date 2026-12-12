@@ -133,6 +133,8 @@ test('a rule created from a Transaction leaves history unchanged until the owner
             'source_transaction_id' => $source->id,
         ])
         ->assertRedirect($workspace)
+        ->assertInertiaFlash('toast.description', "Market Plaza (#{$source->id})")
+        ->assertInertiaFlash('toast.action.type', 'apply_existing_merchant_rule')
         ->assertSessionHasNoErrors();
 
     $rule = MerchantRule::query()->sole();
@@ -149,7 +151,9 @@ test('a rule created from a Transaction leaves history unchanged until the owner
 
     $this->from($workspace)
         ->post(route('merchant_rules.apply_existing', $rule))
-        ->assertRedirect($workspace);
+        ->assertRedirect($workspace)
+        ->assertInertiaFlash('toast.message', '2 previous Transactions updated.')
+        ->assertInertiaFlashMissing('toast.description');
 
     expect($source->refresh()->category_id)->toBe($newCategory->id)
         ->and($source->merchant_rule_id)->toBe($rule->id)
@@ -209,6 +213,8 @@ test('creating a rule can apply to existing matching Transactions while preservi
             'source_transaction_id' => $matching->id,
         ])
         ->assertRedirect($workspace)
+        ->assertInertiaFlash('toast.description', "Market Plaza (#{$matching->id})")
+        ->assertInertiaFlash('toast.message', 'Merchant Rule created and 1 Transaction updated.')
         ->assertSessionHasNoErrors();
 
     expect($matching->refresh()->category_id)->toBe($newCategory->id)

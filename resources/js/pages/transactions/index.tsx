@@ -235,11 +235,12 @@ export default function TransactionsIndex({
                         <TransactionTable
                             supportsDebtAction
                             transactions={transactions}
-                            total={pagination.total}
-                            page={pagination.current_page}
-                            onPageChange={(page) =>
-                                visit(transactionUrl(filters, page))
-                            }
+                            pagination={{
+                                total: pagination.total,
+                                page: pagination.current_page,
+                                onPageChange: (page) =>
+                                    visit(transactionUrl(filters, page)),
+                            }}
                             onAction={(transaction, action) => {
                                 setClosingAction(false);
                                 setActiveAction(action);

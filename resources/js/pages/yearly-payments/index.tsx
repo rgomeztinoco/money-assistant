@@ -20,7 +20,13 @@ import { update as changeState } from '@/actions/App/Http/Controllers/YearlyPaym
 import InputError from '@/components/input-error';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import {
+    Card,
+    CardContent,
+    CardDescription,
+    CardHeader,
+    CardTitle,
+} from '@/components/ui/card';
 import {
     ChartContainer,
     ChartTooltip,
@@ -406,6 +412,12 @@ export default function YearlyPayments({ plan }: { plan: YearlyPaymentPlan }) {
     const [rateOpen, setRateOpen] = useState(false);
     const [editing, setEditing] = useState<YearlyPayment | null>(null);
     const combined = plan.combined_estimate;
+    const planningRate = plan.planning_rate.pen_per_usd;
+    const hasUsdCommitments = plan.native_targets.some(
+        (target) =>
+            target.currency === 'USD' &&
+            BigInt(target.annual_target_minor) > 0n,
+    );
     const active = plan.commitments.filter((payment) => payment.is_active);
     const paused = plan.commitments.filter((payment) => !payment.is_active);
     const edit = (payment: YearlyPayment) => {
@@ -430,10 +442,15 @@ export default function YearlyPayments({ plan }: { plan: YearlyPaymentPlan }) {
                     </Button>
                 </div>
                 <div className="grid min-h-0 flex-1 gap-4 xl:grid-cols-[minmax(0,1fr)_22rem] xl:grid-rows-[auto_minmax(0,1fr)]">
-                    <aside className="contents min-h-0 min-w-0 flex-col gap-4 xl:col-start-2 xl:row-span-2 xl:flex">
-                        <Card className="order-1 gap-3 xl:order-none">
-                            <CardHeader className="flex-row items-center justify-between">
-                                <CardTitle>Monthly plan</CardTitle>
+                    <aside className="contents min-h-0 min-w-0 flex-col gap-4 xl:col-start-2 xl:row-span-2 xl:flex xl:overflow-y-auto">
+                        <Card className="order-1 shrink-0 gap-3 py-4 xl:order-none">
+                            <CardHeader className="flex-row items-start justify-between gap-3">
+                                <div>
+                                    <CardTitle>Full-year target</CardTitle>
+                                    <CardDescription>
+                                        Active commitments, including cushions.
+                                    </CardDescription>
+                                </div>
                                 <Button
                                     variant="ghost"
                                     size="icon"
@@ -444,70 +461,107 @@ export default function YearlyPayments({ plan }: { plan: YearlyPaymentPlan }) {
                                 </Button>
                             </CardHeader>
                             <CardContent className="flex flex-col gap-4">
-                                <div className="grid grid-cols-2 gap-4">
-                                    {plan.native_targets.map((target) => (
-                                        <dl
-                                            key={target.currency}
-                                            className="flex min-w-0 flex-col gap-1"
-                                        >
-                                            <dt className="type-meta text-muted-foreground">
-                                                {target.currency}
+                                <div
+                                    className="flex flex-col gap-2"
+                                    data-test="yearly-payments-annual-target"
+                                >
+                                    <dl className="grid grid-cols-2 gap-4">
+                                        {plan.native_targets.map((target) => (
+                                            <div
+                                                key={target.currency}
+                                                className="min-w-0"
+                                            >
+                                                <dt className="type-meta text-muted-foreground">
+                                                    {target.currency}
+                                                </dt>
+                                                <dd className="overflow-x-auto text-2xl font-semibold whitespace-nowrap tabular-nums">
+                                                    {formatMinorUnits(
+                                                        target.annual_target_minor,
+                                                        target.currency,
+                                                    )}
+                                                </dd>
+                                            </div>
+                                        ))}
+                                    </dl>
+                                    {hasUsdCommitments && (
+                                        <dl className="flex items-center justify-between gap-3 text-sm">
+                                            <dt className="text-muted-foreground">
+                                                Combined PEN estimate
                                             </dt>
-                                            <dd className="overflow-x-auto text-xl font-semibold whitespace-nowrap tabular-nums">
-                                                {formatMinorUnits(
-                                                    target.monthly_recommendation_minor,
-                                                    target.currency,
+                                            <dd className="min-w-0 overflow-x-auto font-medium whitespace-nowrap tabular-nums">
+                                                {combined.annual_target_minor !==
+                                                null ? (
+                                                    formatMinorUnits(
+                                                        combined.annual_target_minor,
+                                                        'PEN',
+                                                    )
+                                                ) : (
+                                                    <Button
+                                                        variant="link"
+                                                        size="sm"
+                                                        onClick={() =>
+                                                            setRateOpen(true)
+                                                        }
+                                                    >
+                                                        Set planning rate
+                                                    </Button>
                                                 )}
                                             </dd>
-                                            <dd className="type-meta text-muted-foreground">
-                                                {formatMinorUnits(
-                                                    target.annual_target_minor,
-                                                    target.currency,
-                                                )}{' '}
-                                                / year
-                                            </dd>
                                         </dl>
-                                    ))}
+                                    )}
                                 </div>
-                                {plan.native_targets.some(
-                                    (target) =>
-                                        target.currency === 'USD' &&
-                                        BigInt(target.annual_target_minor) > 0n,
-                                ) && (
-                                    <dl className="flex items-center justify-between gap-3 border-t pt-3 text-sm">
-                                        <dt className="text-muted-foreground">
-                                            Combined PEN estimate
-                                        </dt>
-                                        <dd className="font-medium tabular-nums">
-                                            {combined.monthly_recommendation_minor !==
-                                            null ? (
-                                                formatMinorUnits(
-                                                    combined.monthly_recommendation_minor,
-                                                    'PEN',
-                                                )
-                                            ) : (
-                                                <Button
-                                                    variant="link"
-                                                    size="sm"
-                                                    onClick={() =>
-                                                        setRateOpen(true)
-                                                    }
-                                                >
-                                                    Set planning rate
-                                                </Button>
-                                            )}
-                                        </dd>
-                                    </dl>
-                                )}
-                                <button
-                                    type="button"
-                                    onClick={() => setRateOpen(true)}
-                                    className="self-start type-meta text-muted-foreground underline-offset-4 hover:underline"
+                                <div
+                                    className="flex flex-col gap-2 border-t pt-3"
+                                    data-test="yearly-payments-monthly-plan"
                                 >
-                                    {plan.planning_rate.pen_per_usd
-                                        ? `1 USD = S/ ${plan.planning_rate.pen_per_usd}`
-                                        : 'Set an optional planning rate'}
-                                </button>
+                                    <h2 className="type-section-title">
+                                        Monthly plan
+                                    </h2>
+                                    <dl className="grid grid-cols-2 gap-4">
+                                        {plan.native_targets.map((target) => (
+                                            <div
+                                                key={target.currency}
+                                                className="min-w-0"
+                                            >
+                                                <dt className="type-meta text-muted-foreground">
+                                                    {target.currency}
+                                                </dt>
+                                                <dd className="overflow-x-auto font-semibold whitespace-nowrap tabular-nums">
+                                                    {formatMinorUnits(
+                                                        target.monthly_recommendation_minor,
+                                                        target.currency,
+                                                    )}
+                                                </dd>
+                                            </div>
+                                        ))}
+                                    </dl>
+                                    {hasUsdCommitments &&
+                                        combined.monthly_recommendation_minor !==
+                                            null && (
+                                            <dl className="flex items-center justify-between gap-3 text-sm">
+                                                <dt className="text-muted-foreground">
+                                                    Combined PEN estimate
+                                                </dt>
+                                                <dd className="min-w-0 overflow-x-auto font-medium whitespace-nowrap tabular-nums">
+                                                    {formatMinorUnits(
+                                                        combined.monthly_recommendation_minor,
+                                                        'PEN',
+                                                    )}
+                                                </dd>
+                                            </dl>
+                                        )}
+                                </div>
+                                {(planningRate || !hasUsdCommitments) && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setRateOpen(true)}
+                                        className="self-start type-meta text-muted-foreground underline-offset-4 hover:underline"
+                                    >
+                                        {planningRate
+                                            ? `1 USD = S/ ${planningRate}`
+                                            : 'Set an optional planning rate'}
+                                    </button>
+                                )}
                             </CardContent>
                         </Card>
                         <AnnualCosts payments={active} />

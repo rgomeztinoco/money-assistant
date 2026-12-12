@@ -14,7 +14,7 @@ beforeEach(function () {
     $this->travelTo(now(config('app.reporting_timezone'))->startOfDay()->addHours(12));
 });
 
-test('Breakdown searches, filters, and pages loaded Transactions without data requests', function () {
+test('Breakdown searches and filters a continuous list of loaded Transactions without data requests', function () {
     $owner = User::factory()->create();
     $date = now()->toDateString();
     Transaction::factory()
@@ -40,7 +40,7 @@ test('Breakdown searches, filters, and pages loaded Transactions without data re
     ]);
     $this->actingAs($owner);
 
-    $page = visit("/breakdown?period=year&anchor={$date}&currency=PEN");
+    $page = visit("/breakdown?period=year&anchor={$date}&currency=PEN")->resize(1280, 900);
 
     $page->script(<<<'JS'
         window.__breakdownRequests = performance.getEntriesByType('resource').filter((entry) => entry.name.includes('/breakdown')).length;
@@ -49,21 +49,54 @@ test('Breakdown searches, filters, and pages loaded Transactions without data re
 
     $page
         ->assertSeeIn('[data-test="transaction-matching-count"]', '1000 matching Transactions')
-        ->press('Next')
-        ->assertSee('Page 2 of 20');
+        ->assertScript('document.querySelectorAll(\'[data-test^="breakdown-transaction-"]\').length === 1000')
+        ->assertDontSee('Page 1 of 20');
 
-    $page->script('document.querySelector(\'[data-test="breakdown-transactions-scroll"]\').scrollTop = 300');
-
-    $page->click('[data-test^="breakdown-transaction-"] >> nth=5');
-    $page->script('window.__tableScrollBeforeEdit = document.querySelector(\'[data-test="breakdown-transactions-scroll"]\').scrollTop');
+    $page->script(<<<'JS'
+        window.__transactionTable = document.querySelector('[data-test="breakdown-transactions-scroll"]');
+        window.__transactionTable.scrollTop = 300;
+        JS);
 
     $page
+        ->fill('#transaction-search', 'Other merchant')
+        ->assertSeeIn('[data-test="transaction-matching-count"]', '999 matching Transactions')
+        ->assertScript('window.__transactionTable.scrollTop === 0');
+
+    $page->script('window.__transactionTable.scrollTop = 300');
+    $page->press('Filters')->fill('#filter-amount-min', '1.00')->press('Apply')
+        ->assertScript('window.__transactionTable.scrollTop === 0');
+    $editedRow = $page->script(<<<'JS'
+        () => {
+            const actions = window.__transactionTable.querySelectorAll('[data-test^="breakdown-transaction-"]')[500];
+            actions.closest('tr').scrollIntoView({ block: 'center' });
+            return actions.dataset.test;
+        }
+        JS);
+
+    $page->click('[data-test="'.$editedRow.'"]');
+    $page->script('window.__tableScrollBeforeEdit = window.__transactionTable.scrollTop');
+    $page
+        ->assertScript('window.__tableScrollBeforeEdit > 1000')
         ->click('[data-slot="dropdown-menu-item"]:has-text("Edit")')
         ->assertPresent('#transaction-amount')
-        ->click('[data-slot="dialog-content"] > button')
+        ->press('Cancel')
         ->assertQueryStringMissing('selected')
-        ->assertSee('Page 2 of 20')
-        ->assertScript('document.querySelector(\'[data-test="breakdown-transactions-scroll"]\').scrollTop === window.__tableScrollBeforeEdit');
+        ->assertScript('window.__transactionTable.scrollTop === window.__tableScrollBeforeEdit')
+        ->click('[data-test="'.$editedRow.'"]')
+        ->click('[data-slot="dropdown-menu-item"]:has-text("Edit")')
+        ->fill('#transaction-description', 'Other merchant updated')
+        ->press('Save Transaction')
+        ->assertQueryStringMissing('selected')
+        ->assertSee('Other merchant updated')
+        ->assertScript('window.__transactionTable.scrollTop === window.__tableScrollBeforeEdit')
+        ->click('[data-test="'.$editedRow.'"]')
+        ->click('[data-slot="dropdown-menu-item"]:has-text("Edit")')
+        ->fill('#transaction-description', 'Updated vendor')
+        ->press('Save Transaction')
+        ->assertQueryStringMissing('selected')
+        ->assertSeeIn('[data-test="transaction-matching-count"]', '998 matching Transactions')
+        ->assertMissing('[data-test="'.$editedRow.'"]')
+        ->assertScript('Math.abs(window.__transactionTable.scrollTop - window.__tableScrollBeforeEdit) <= 60');
 
     $page->script(<<<'JS'
         window.__breakdownRequests = performance.getEntriesByType('resource').filter((entry) => entry.name.includes('/breakdown')).length;

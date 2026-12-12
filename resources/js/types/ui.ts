@@ -11,6 +11,7 @@ export type AppLayoutProps = {
 export type FlashToast = {
     type: 'success' | 'info' | 'warning' | 'error';
     message: string;
+    description?: string;
     action?:
         | {
               type: 'apply_existing_merchant_rule';

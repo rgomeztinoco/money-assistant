@@ -25,4 +25,13 @@ final class MerchantNormalizer
 
         return $merchantKey;
     }
+
+    public function normalizeOrNull(string $merchant): ?string
+    {
+        try {
+            return $this->normalize($merchant);
+        } catch (InvalidArgumentException) {
+            return null;
+        }
+    }
 }
