@@ -9,6 +9,7 @@ import {
     Store,
     Tags,
     TrendingUp,
+    Wallet,
 } from 'lucide-react';
 import AppLogo from '@/components/app-logo';
 import { NavMain } from '@/components/nav-main';
@@ -29,6 +30,7 @@ import {
 } from '@/lib/reporting-query';
 import { home } from '@/routes';
 import { index as breakdownIndex } from '@/routes/breakdown';
+import { index as budgetsIndex } from '@/routes/budgets';
 import { index as categoriesIndex } from '@/routes/categories';
 import { gmail as gmailDataSource } from '@/routes/data_sources';
 import { index as debtsIndex } from '@/routes/debts';
@@ -66,6 +68,7 @@ export function AppSidebar() {
             href: trendsIndex({ query: reportingQuery }),
             icon: TrendingUp,
         },
+        { title: 'Budgets', href: budgetsIndex(), icon: Wallet },
     ];
     const dataSourceNavItems: NavItem[] = [
         {
