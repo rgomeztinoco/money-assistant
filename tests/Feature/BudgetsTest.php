@@ -379,8 +379,11 @@ test('prorated totals equal the visible allocations and handle changes in parent
     $this->actingAs($owner)->get('/budgets?period=quarter&anchor=2026-01-15')->assertInertia(fn (Assert $page) => $page
         ->where('summary.limit_minor', '43000')
         ->where('summary.actual_minor', '1300')
-        ->where('budgets.0.actual_minor', '400')
+        ->where('budgets.0.actual_minor', '1300')
         ->where('budgets.1.actual_minor', '1300'));
+    $this->get('/budgets?period=quarter&anchor=2026-04-15')->assertInertia(fn (Assert $page) => $page
+        ->where('budgets.0.history.11.actual_minor', '1300')
+        ->where('summary.history.11.actual_minor', '1300'));
     $this->get('/budgets?period=custom&date_from=2026-04-01&date_to=2026-04-01')->assertInertia(fn (Assert $page) => $page
         ->where('budgets.0.limit_minor', '333')
         ->where('budgets.2.limit_minor', '333')

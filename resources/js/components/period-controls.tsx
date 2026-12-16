@@ -81,10 +81,7 @@ export function PeriodNavigation({
                     </Link>
                 </Button>
             )}
-            <div
-                className="w-36 min-w-0 text-center lg:w-52"
-                title={label}
-            >
+            <div className="w-36 min-w-0 text-center lg:w-52" title={label}>
                 <p className="truncate type-body font-semibold tabular-nums">
                     {label}
                 </p>

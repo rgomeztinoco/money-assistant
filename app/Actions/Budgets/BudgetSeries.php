@@ -25,13 +25,13 @@ final class BudgetSeries
         $this->spending[$date] = ($this->spending[$date] ?? ExactInteger::from(0))->add($amount);
     }
 
-    public function spent(CarbonImmutable $from, CarbonImmutable $to, bool $plannedOnly = false): ExactInteger
+    public function spent(CarbonImmutable $from, CarbonImmutable $to): ExactInteger
     {
         $start = $from->toDateString();
         $end = $to->toDateString();
         $total = ExactInteger::from(0);
         foreach ($this->spending as $date => $amount) {
-            if ($date >= $start && $date <= $end && (! $plannedOnly || isset($this->limits[substr($date, 0, 7)]))) {
+            if ($date >= $start && $date <= $end) {
                 $total = $total->add($amount);
             }
         }
@@ -74,11 +74,14 @@ final class BudgetSeries
     {
         $history = [];
         foreach (array_reverse($periods->comparisons()) as [$from, $to]) {
+            if ($from->year < 1) {
+                continue;
+            }
             $limit = $this->limit($from, $to);
             $history[] = [
                 'period' => ['unit' => $period->unit, 'anchor' => $from->toDateString(), 'date_from' => $from->toDateString(), 'date_to' => $to->toDateString()],
                 'limit_minor' => $limit?->value(),
-                'actual_minor' => $this->spent($from, $to, $limit !== null)->value(),
+                'actual_minor' => $this->spent($from, $to)->value(),
             ];
         }
 
@@ -86,14 +89,11 @@ final class BudgetSeries
         $spent = $pace = $zero = ExactInteger::from(0);
         $daily = [];
         for ($from = $period->dateFrom; $from <= $period->dateTo; $from = $from->startOfMonth()->addMonth()) {
-            $planned = isset($this->limits[$from->format('Y-m')]);
             $base = $pace;
             $to = $from->endOfMonth()->min($period->dateTo);
             for ($day = $from; $day <= $to; $day = $day->addDay()) {
                 $date = $day->toDateString();
-                if ($limit === null || $planned) {
-                    $spent = $spent->add($this->spending[$date] ?? $zero);
-                }
+                $spent = $spent->add($this->spending[$date] ?? $zero);
                 $pace = $base->add($this->allowance($from, $day));
                 $daily[] = [
                     'date' => $date,

@@ -27,7 +27,7 @@ final class ReadBudgets
     {
         $today = ReportingPeriod::today();
         $periods = EquivalentPeriods::forPeriod($period, 12);
-        $start = $periods->all()[12][0];
+        $start = $periods->all()[$periods->comparisonCount()][0]->max(CarbonImmutable::parse('0001-01-01'));
         $categories = Category::query()
             ->whereBelongsTo($owner, 'owner')
             ->get(['id', 'parent_id', 'name', 'archived_at', 'budget_group'])
@@ -43,7 +43,7 @@ final class ReadBudgets
         $active = [];
         $months = [];
         $monthly = [];
-        $included = [];
+        $monthlyRoots = [];
         $index = 0;
         for ($date = $start->startOfMonth(); $date <= $period->dateTo; $date = $date->addMonth()) {
             $month = $date->format('Y-m');
@@ -64,7 +64,7 @@ final class ReadBudgets
                 $series[$id]->plan($month, $budget->limit_minor);
                 if (! isset($active[$categories[$id]->parent_id])) {
                     $summary->plan($month, $budget->limit_minor);
-                    $included[$month][$id] = true;
+                    $monthlyRoots[$month][$id] = true;
                 }
 
                 if ($inPeriod) {
@@ -78,16 +78,34 @@ final class ReadBudgets
             }
         }
 
+        $included = [];
+        foreach ($periods->all() as $periodIndex => [$from, $to]) {
+            for ($cursor = $from->startOfMonth(); $cursor <= $to; $cursor = $cursor->addMonth()) {
+                foreach ($monthlyRoots[$cursor->format('Y-m')] ?? [] as $id => $_) {
+                    $included[$periodIndex][$id] = true;
+                }
+            }
+            foreach (array_keys($included[$periodIndex] ?? []) as $id) {
+                if (isset($included[$periodIndex][$categories[$id]->parent_id])) {
+                    unset($included[$periodIndex][$id]);
+                }
+            }
+        }
+
         $activeOptions = $this->taxonomy->activeOptions($owner);
         $topLevel = array_column(array_filter($activeOptions, fn ($option) => $option['parent_id'] === null), 'id', 'id');
-        foreach ($this->spending($owner, $currency, $start, $period->dateTo->min($today), $categories) as [$date, $id, $amount]) {
+        foreach ($this->spending($owner, $currency, $start, $period->dateTo->min($today), $categories) as [$day, $id, $amount]) {
+            $date = $day->toDateString();
             $series[$id]->spend($date, $amount);
-            $counted = $included[substr($date, 0, 7)] ?? $topLevel;
+            $counted = $included[$periods->indexOf($day)] ?? $topLevel;
             if (isset($counted[$id])) {
                 $summary->spend($date, $amount);
             }
         }
 
+        $groups = $categories->map(fn (Category $category) => $category->budget_group
+            ?? $categories[$category->parent_id]->budget_group
+            ?? 'unclassified');
         $classifications = [];
         $options = [];
         $startingCategories = [];
@@ -98,7 +116,7 @@ final class ReadBudgets
                 'path' => $option['path'],
                 'parent_id' => $option['parent_id'],
                 'override' => $categories[$id]->budget_group,
-                'group' => $categories[$id]->budget_group ?? $categories[$option['parent_id']]->budget_group ?? 'unclassified',
+                'group' => $groups[$id],
             ];
             if (! isset($monthly[$id])) {
                 $options[] = $option;
@@ -123,7 +141,7 @@ final class ReadBudgets
                     'name' => $category->name,
                     'parent_budget_id' => isset($monthly[$parent?->id]) ? reset($monthly[$parent->id])['id'] : null,
                     'path' => $parent === null ? $category->name : $parent->name.' > '.$category->name,
-                    'group' => $category->budget_group ?? $parent->budget_group ?? 'unclassified',
+                    'group' => $groups[$id],
                     'archived' => $category->archived_at !== null,
                 ],
                 ...$series[$id]->report($period, $periods, $today),
@@ -146,7 +164,7 @@ final class ReadBudgets
 
     /**
      * @param  Collection<int, Category>  $categories
-     * @return \Generator<int, array{string, int, ExactInteger}>
+     * @return \Generator<int, array{CarbonImmutable, int, ExactInteger}>
      */
     private function spending(
         User $owner,
@@ -172,7 +190,7 @@ final class ReadBudgets
         foreach ($transactions as $transaction) {
             foreach ($this->netSpendingAllocation->byCategory($transaction, $categories) as $categoryId => $amount) {
                 if (is_int($categoryId) && $categories->has($categoryId)) {
-                    yield [$transaction->occurred_on->toDateString(), $categoryId, $amount];
+                    yield [$transaction->occurred_on, $categoryId, $amount];
                 }
             }
         }
