@@ -1,9 +1,9 @@
 import { Head, Link } from '@inertiajs/react';
-import { format, parseISO } from 'date-fns';
 import { ListFilter, Plus, Wallet } from 'lucide-react';
 import { useRef, useState } from 'react';
 import type { CategoryPickerOption } from '@/components/category-picker';
 import { CurrencyFilter } from '@/components/currency-filter';
+import { PeriodControls } from '@/components/period-controls';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -14,62 +14,63 @@ import {
     EmptyMedia,
     EmptyTitle,
 } from '@/components/ui/empty';
-import { cn } from '@/lib/utils';
+import { formatReportingPeriod } from '@/lib/date-presentation';
+import { reportingQuery, reportingSelection } from '@/lib/reporting-query';
 import { index as budgetsIndex } from '@/routes/budgets';
 import { index as categoriesIndex } from '@/routes/categories';
 import type { Currency, ReportingPeriod } from '@/types';
 import { BudgetDetails } from './budget-details';
 import { BudgetEditor, RemoveBudgetDialog } from './budget-editor';
-import { BudgetTable } from './budget-table';
+import type { Classification, BudgetGroup } from './budget-planning';
 import type { StartingCategory } from './budget-table';
-import { MonthControls } from './month-controls';
+import { BudgetTable } from './budget-table';
 
 export type BudgetAmounts = {
-    limit_minor: string;
+    limit_minor: string | null;
     actual_minor: string;
-    remaining_minor: string;
-    weekly_actuals_minor: string[];
+    remaining_minor: string | null;
+    daily: { date: string; actual_minor: string | null; pace_minor: string }[];
+    history: {
+        period: ReportingPeriod;
+        limit_minor: string | null;
+        actual_minor: string;
+    }[];
 };
-
-export type BudgetSummary =
-    | BudgetAmounts
-    | {
-          limit_minor: null;
-          remaining_minor: null;
-          actual_minor: string;
-          weekly_actuals_minor: string[];
-      };
 
 export type Budget = BudgetAmounts & {
     id: number;
+    limit_minor: string;
+    remaining_minor: string;
+    monthly: Record<
+        string,
+        { id: number; limit_minor: string; period_minor: string }
+    >;
     category: {
         id: number;
         name: string;
         parent_budget_id: number | null;
         path: string;
         archived: boolean;
+        group: BudgetGroup;
     };
 };
 
-export type Week = { date_from: string; date_to: string };
-
 type BudgetsProps = {
-    month: string;
-    current_month: string;
+    classifications: Classification[];
+    months: string[];
     currency: Currency;
-    weeks: Week[];
     period: ReportingPeriod;
     today: string;
-    summary: BudgetSummary;
+    summary: BudgetAmounts;
     starting_categories: StartingCategory[];
     budgets: Budget[];
     category_options: CategoryPickerOption[];
 };
 
 export default function Budgets({
-    month,
+    months,
     currency,
-    weeks,
+    classifications,
     period,
     today,
     summary,
@@ -85,7 +86,10 @@ export default function Budgets({
     const [selectedId, setSelectedId] = useState<number | null>(null);
     const [overOnly, setOverOnly] = useState(false);
     const details = useRef<HTMLDivElement>(null);
-    const monthLabel = format(parseISO(period.anchor), 'MMMM yyyy');
+    const periodLabel = formatReportingPeriod(period);
+    const month = months.includes(today.slice(0, 7))
+        ? today.slice(0, 7)
+        : months[0];
     const over = budgets.filter(
         (budget) => BigInt(budget.remaining_minor) < 0n,
     );
@@ -123,7 +127,10 @@ export default function Budgets({
                         ]}
                         href={(nextCurrency) =>
                             budgetsIndex.url({
-                                query: { month, currency: nextCurrency },
+                                query: reportingQuery(
+                                    nextCurrency,
+                                    reportingSelection(period),
+                                ),
                             })
                         }
                     />
@@ -142,35 +149,7 @@ export default function Budgets({
                         </Button>
                     )}
                 </div>
-                <div
-                    className={cn(
-                        'grid min-h-0 min-w-0 flex-1 gap-4 xl:grid-rows-[minmax(0,1fr)] xl:items-stretch xl:overflow-hidden',
-                        showDetails &&
-                            'xl:grid-cols-[minmax(20rem,1fr)_minmax(36rem,2fr)]',
-                    )}
-                >
-                    {showDetails && (
-                        <div
-                            ref={details}
-                            className="min-h-0 min-w-0 xl:h-full"
-                            aria-live="polite"
-                        >
-                            <BudgetDetails
-                                selected={selected}
-                                summary={summary}
-                                currency={currency}
-                                period={period}
-                                today={today}
-                                weeks={weeks}
-                                onClear={() => setSelectedId(null)}
-                                hasNestedLimits={budgets.some(
-                                    (budget) =>
-                                        budget.category.parent_budget_id !==
-                                        null,
-                                )}
-                            />
-                        </div>
-                    )}
+                <div className="grid min-h-0 min-w-0 flex-1 gap-4 xl:grid-cols-[minmax(33rem,1.3fr)_minmax(23rem,1fr)] xl:grid-rows-[minmax(0,1fr)] xl:items-stretch xl:overflow-hidden">
                     <Card className="min-h-0 min-w-0 gap-0 overflow-hidden py-0 xl:h-full">
                         <div
                             className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b p-4"
@@ -214,7 +193,8 @@ export default function Budgets({
                                         <Wallet />
                                     </EmptyMedia>
                                     <EmptyTitle>
-                                        No limits for {monthLabel} in {currency}
+                                        No limits for {periodLabel} in{' '}
+                                        {currency}
                                     </EmptyTitle>
                                     <EmptyDescription>
                                         {category_options.length === 0 ? (
@@ -225,13 +205,30 @@ export default function Budgets({
                                                 to add a limit.
                                             </>
                                         ) : (
-                                            'Add a category limit to track monthly and weekly spending.'
+                                            'Add a category limit to track spending over time.'
                                         )}
                                     </EmptyDescription>
                                 </EmptyHeader>
                             </Empty>
                         )}
                     </Card>
+
+                    <div
+                        ref={details}
+                        className="min-h-0 min-w-0 xl:h-full"
+                        aria-live="polite"
+                    >
+                        <BudgetDetails
+                            selected={selected}
+                            summary={summary}
+                            currency={currency}
+                            period={period}
+                            today={today}
+                            budgets={budgets}
+                            classifications={classifications}
+                            onClear={() => setSelectedId(null)}
+                        />
+                    </div>
                 </div>
 
                 {editing !== null && (
@@ -239,7 +236,7 @@ export default function Budgets({
                         budget={editing.budget}
                         categoryId={editing.categoryId}
                         month={month}
-                        monthLabel={monthLabel}
+                        months={months}
                         currency={currency}
                         options={category_options}
                         onClose={() => setEditing(null)}
@@ -248,7 +245,8 @@ export default function Budgets({
                 {removing !== null && (
                     <RemoveBudgetDialog
                         budget={removing}
-                        monthLabel={monthLabel}
+                        month={month}
+                        months={months}
                         currency={currency}
                         onClose={() => setRemoving(null)}
                     />
@@ -258,18 +256,22 @@ export default function Budgets({
     );
 }
 
-Budgets.layout = ({ month, current_month, currency }: BudgetsProps) => ({
+Budgets.layout = ({ period, today, currency }: BudgetsProps) => ({
     breadcrumbs: [
         {
             title: 'Budgets',
-            href: budgetsIndex({ query: { month, currency } }),
+            href: budgetsIndex({
+                query: reportingQuery(currency, reportingSelection(period)),
+            }),
         },
     ],
     headerActions: (
-        <MonthControls
-            month={month}
-            currentMonth={current_month}
-            currency={currency}
+        <PeriodControls
+            period={period}
+            today={today}
+            href={(selection) =>
+                budgetsIndex.url({ query: reportingQuery(currency, selection) })
+            }
         />
     ),
     viewportConstrained: true,

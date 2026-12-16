@@ -70,15 +70,7 @@ export function AppSidebar() {
         },
         {
             title: 'Budgets',
-            href: budgetsIndex({
-                query: {
-                    month:
-                        page.props.period?.unit === 'month'
-                            ? page.props.period.anchor.slice(0, 7)
-                            : undefined,
-                    currency: reportingQuery.currency,
-                },
-            }),
+            href: budgetsIndex({ query: reportingQuery }),
             icon: Wallet,
         },
     ];

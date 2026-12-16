@@ -3,6 +3,7 @@
 namespace App\Actions\Budgets;
 
 use App\Actions\Categorization\ReadCategoryTaxonomy;
+use App\Actions\Reporting\EquivalentPeriods;
 use App\Actions\Reporting\NetSpendingAllocation;
 use App\Actions\Reporting\ReportingPeriod;
 use App\Currency;
@@ -22,152 +23,144 @@ final class ReadBudgets
     ) {}
 
     /** @return array<string, mixed> */
-    public function handle(User $owner, Currency $currency, ?string $month): array
+    public function handle(User $owner, Currency $currency, ReportingPeriod $period): array
     {
         $today = ReportingPeriod::today();
-        $currentMonth = $today->format('Y-m');
-        $month ??= $currentMonth;
-        $period = ReportingPeriod::fromFilters(['period' => 'month', 'anchor' => $month.'-01']);
-        $weeks = $this->weeks($period);
-        $budgets = Budget::query()
-            ->whereBelongsTo($owner, 'owner')
-            ->where('month', $month)
-            ->where('currency', $currency)
-            ->get()
-            ->keyBy('category_id');
+        $periods = EquivalentPeriods::forPeriod($period, 12);
+        $start = $periods->all()[12][0];
         $categories = Category::query()
             ->whereBelongsTo($owner, 'owner')
-            ->get(['id', 'parent_id', 'name', 'archived_at'])
+            ->get(['id', 'parent_id', 'name', 'archived_at', 'budget_group'])
             ->keyBy('id');
-        $budgets = $budgets->intersectByKeys($categories);
-
-        $elapsedPeriod = $period->elapsedThrough($today);
-        $actuals = $elapsedPeriod === null || $categories->isEmpty()
-            ? []
-            : $this->actuals($owner, $currency, $elapsedPeriod, $categories);
-        $zero = ExactInteger::from(0);
-
-        $rows = $budgets->map(function (Budget $budget) use ($budgets, $actuals, $weeks, $categories, $zero): array {
-            $category = $categories[$budget->category_id];
-            $parent = $category->parent_id === null ? null : $categories->get($category->parent_id);
-            $total = $zero;
-            $weeklyActuals = [];
-            foreach (array_keys($weeks) as $week) {
-                $spent = $actuals[$budget->category_id][$week] ?? $zero;
-                $weeklyActuals[] = $spent->value();
-                $total = $total->add($spent);
+        $changes = Budget::query()
+            ->whereBelongsTo($owner, 'owner')
+            ->where('currency', $currency)
+            ->where('month', '<=', $period->dateTo->format('Y-m'))
+            ->orderBy('month')
+            ->get();
+        $series = $categories->map(fn () => new BudgetSeries);
+        $summary = new BudgetSeries;
+        $active = [];
+        $months = [];
+        $monthly = [];
+        $included = [];
+        $index = 0;
+        for ($date = $start->startOfMonth(); $date <= $period->dateTo; $date = $date->addMonth()) {
+            $month = $date->format('Y-m');
+            while (isset($changes[$index]) && $changes[$index]->month <= $month) {
+                $change = $changes[$index++];
+                if ($change->limit_minor > 0 && $categories->has($change->category_id)) {
+                    $active[$change->category_id] = $change;
+                } else {
+                    unset($active[$change->category_id]);
+                }
             }
-            $limit = ExactInteger::from($budget->limit_minor);
 
-            return [
-                'id' => $budget->id,
-                'category' => [
-                    'id' => $category->id,
-                    'name' => $category->name,
-                    'parent_budget_id' => $parent === null ? null : $budgets->get($parent->id)?->id,
-                    'path' => $parent === null ? $category->name : $parent->name.' > '.$category->name,
-                    'archived' => $category->archived_at !== null,
-                ],
-                'limit_minor' => $limit->value(),
-                'actual_minor' => $total->value(),
-                'remaining_minor' => $limit->subtract($total)->value(),
-                'weekly_actuals_minor' => $weeklyActuals,
-            ];
-        });
+            $inPeriod = $date->endOfMonth() >= $period->dateFrom;
+            if ($inPeriod) {
+                $months[] = $month;
+            }
+            foreach ($active as $id => $budget) {
+                $series[$id]->plan($month, $budget->limit_minor);
+                if (! isset($active[$categories[$id]->parent_id])) {
+                    $summary->plan($month, $budget->limit_minor);
+                    $included[$month][$id] = true;
+                }
 
-        $options = array_values(array_filter(
-            $this->taxonomy->activeOptions($owner),
-            fn (array $option): bool => ! $budgets->has($option['id']),
-        ));
-        $startingCategories = [];
-        $totalLimit = $zero;
-        $summaryCategoryIds = [];
-        if ($budgets->isEmpty()) {
-            foreach ($options as $option) {
-                if ($option['parent_id'] === null) {
-                    $summaryCategoryIds[] = $option['id'];
-                }
-                $spent = $zero;
-                foreach ($actuals[$option['id']] ?? [] as $amount) {
-                    $spent = $spent->add($amount);
-                }
-                if ($spent->compare($zero) !== 0) {
-                    $startingCategories[] = [
-                        'id' => $option['id'],
-                        'path' => $option['path'],
-                        'actual_minor' => $spent->value(),
+                if ($inPeriod) {
+                    $days = $date->endOfMonth()->min($period->dateTo)->day - $date->max($period->dateFrom)->day + 1;
+                    $monthly[$id][$month] = [
+                        'id' => $budget->id,
+                        'limit_minor' => (string) $budget->limit_minor,
+                        'period_minor' => BudgetSeries::prorate(ExactInteger::from($budget->limit_minor), $days, $date->daysInMonth)->value(),
                     ];
                 }
             }
-        } else {
-            foreach ($rows as $row) {
-                if ($row['category']['parent_budget_id'] === null) {
-                    $summaryCategoryIds[] = $row['category']['id'];
-                    $totalLimit = $totalLimit->add(ExactInteger::from($row['limit_minor']));
+        }
+
+        $activeOptions = $this->taxonomy->activeOptions($owner);
+        $topLevel = array_column(array_filter($activeOptions, fn ($option) => $option['parent_id'] === null), 'id', 'id');
+        foreach ($this->spending($owner, $currency, $start, $period->dateTo->min($today), $categories) as [$date, $id, $amount]) {
+            $series[$id]->spend($date, $amount);
+            $counted = $included[substr($date, 0, 7)] ?? $topLevel;
+            if (isset($counted[$id])) {
+                $summary->spend($date, $amount);
+            }
+        }
+
+        $classifications = [];
+        $options = [];
+        $startingCategories = [];
+        foreach ($activeOptions as $option) {
+            $id = $option['id'];
+            $classifications[] = [
+                'id' => $id,
+                'path' => $option['path'],
+                'parent_id' => $option['parent_id'],
+                'override' => $categories[$id]->budget_group,
+                'group' => $categories[$id]->budget_group ?? $categories[$option['parent_id']]->budget_group ?? 'unclassified',
+            ];
+            if (! isset($monthly[$id])) {
+                $options[] = $option;
+            }
+            if ($monthly === []) {
+                $spent = $series[$id]->spent($period->dateFrom, $period->dateTo);
+                if ($spent->value() !== '0') {
+                    $startingCategories[] = ['id' => $id, 'path' => $option['path'], 'actual_minor' => $spent->value()];
                 }
             }
         }
 
-        $totalSpent = $zero;
-        $weeklyTotals = array_fill_keys(array_keys($weeks), $zero);
-        foreach ($summaryCategoryIds as $categoryId) {
-            foreach ($actuals[$categoryId] ?? [] as $week => $amount) {
-                $totalSpent = $totalSpent->add($amount);
-                $weeklyTotals[$week] = $weeklyTotals[$week]->add($amount);
-            }
+        $rows = [];
+        foreach ($monthly as $id => $schedule) {
+            $category = $categories[$id];
+            $parent = $category->parent_id === null ? null : $categories->get($category->parent_id);
+            $rows[] = [
+                'id' => reset($schedule)['id'],
+                'monthly' => $schedule,
+                'category' => [
+                    'id' => $category->id,
+                    'name' => $category->name,
+                    'parent_budget_id' => isset($monthly[$parent?->id]) ? reset($monthly[$parent->id])['id'] : null,
+                    'path' => $parent === null ? $category->name : $parent->name.' > '.$category->name,
+                    'group' => $category->budget_group ?? $parent->budget_group ?? 'unclassified',
+                    'archived' => $category->archived_at !== null,
+                ],
+                ...$series[$id]->report($period, $periods, $today),
+            ];
         }
 
         return [
-            'month' => $month,
-            'current_month' => $currentMonth,
+            'classifications' => $classifications,
+            'months' => $months,
             'currency' => $currency->value,
             'period' => $period->data(),
             'currency_filter' => $currency->value,
             'today' => $today->toDateString(),
-            'summary' => [
-                'limit_minor' => $budgets->isEmpty() ? null : $totalLimit->value(),
-                'actual_minor' => $totalSpent->value(),
-                'remaining_minor' => $budgets->isEmpty() ? null : $totalLimit->subtract($totalSpent)->value(),
-                'weekly_actuals_minor' => array_map(fn (ExactInteger $amount): string => $amount->value(), array_values($weeklyTotals)),
-            ],
-            'weeks' => array_values($weeks),
-            'budgets' => $rows->sortBy('category.path', SORT_NATURAL | SORT_FLAG_CASE)->values()->all(),
+            'summary' => $summary->report($period, $periods, $today),
+            'budgets' => collect($rows)->sortBy('category.path', SORT_NATURAL | SORT_FLAG_CASE)->values()->all(),
             'category_options' => $options,
             'starting_categories' => $startingCategories,
         ];
     }
 
-    /** @return array<string, array{date_from: string, date_to: string}> */
-    private function weeks(ReportingPeriod $period): array
-    {
-        $weeks = [];
-
-        for ($monday = $period->dateFrom->startOfWeek(CarbonImmutable::MONDAY); $monday <= $period->dateTo; $monday = $monday->addWeek()) {
-            $weeks[$monday->toDateString()] = [
-                'date_from' => $monday->max($period->dateFrom)->toDateString(),
-                'date_to' => $monday->endOfWeek(CarbonImmutable::SUNDAY)->min($period->dateTo)->toDateString(),
-            ];
-        }
-
-        return $weeks;
-    }
-
     /**
      * @param  Collection<int, Category>  $categories
-     * @return array<int, array<string, ExactInteger>>
+     * @return \Generator<int, array{string, int, ExactInteger}>
      */
-    private function actuals(
+    private function spending(
         User $owner,
         Currency $currency,
-        ReportingPeriod $period,
+        CarbonImmutable $from,
+        CarbonImmutable $to,
         Collection $categories,
-    ): array {
+    ): \Generator {
         $transactions = Transaction::query()
             ->whereBelongsTo($owner, 'owner')
             ->where('currency', $currency)
             ->whereNull('voided_at')
             ->whereHasSpendingContribution()
-            ->whereBetween('occurred_on', [$period->dateFrom->toDateString(), $period->dateTo->toDateString()])
+            ->whereBetween('occurred_on', [$from->toDateString(), $to->toDateString()])
             ->with([
                 'debtEntry',
                 'receiptBreakdown:id,transaction_id',
@@ -176,17 +169,12 @@ final class ReadBudgets
             ->select(['id', 'occurred_on', 'amount_minor', 'direction', 'kind', 'category_id'])
             ->lazyById();
 
-        $actuals = [];
-        $zero = ExactInteger::from(0);
         foreach ($transactions as $transaction) {
-            $week = $transaction->occurred_on->startOfWeek(CarbonImmutable::MONDAY)->toDateString();
             foreach ($this->netSpendingAllocation->byCategory($transaction, $categories) as $categoryId => $amount) {
-                if (is_int($categoryId)) {
-                    $actuals[$categoryId][$week] = ($actuals[$categoryId][$week] ?? $zero)->add($amount);
+                if (is_int($categoryId) && $categories->has($categoryId)) {
+                    yield [$transaction->occurred_on->toDateString(), $categoryId, $amount];
                 }
             }
         }
-
-        return $actuals;
     }
 }

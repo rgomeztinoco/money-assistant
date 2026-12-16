@@ -24,8 +24,8 @@ test('the owner can set a monthly category limit in the reporting month', functi
 
     $this->get('/budgets')->assertInertia(fn (Assert $page) => $page
         ->component('budgets/index')
-        ->where('month', '2026-09')
-        ->where('current_month', '2026-09')
+        ->where('period.unit', 'month')
+        ->where('period.anchor', '2026-09-01')
         ->where('currency', 'PEN')
         ->has('budgets', 1)
         ->where('budgets.0.category.path', 'Groceries')
@@ -33,7 +33,7 @@ test('the owner can set a monthly category limit in the reporting month', functi
         ->where('summary.remaining_minor', '9007199254740993')
         ->where('budgets.0.actual_minor', '0')
         ->where('budgets.0.remaining_minor', '9007199254740993')
-        ->where('budgets.0.weekly_actuals_minor', ['0', '0', '0', '0', '0'])
+        ->where('budgets.0.daily.29.pace_minor', '9007199254740993')
         ->has('category_options', 0));
 });
 
@@ -59,7 +59,7 @@ test('a month without limits offers active categories with spending without crea
         ->where('summary.limit_minor', null)
         ->where('summary.remaining_minor', null)
         ->where('summary.actual_minor', '4500')
-        ->where('summary.weekly_actuals_minor', ['5000', '0', '-500', '0', '0', '0'])
+        ->where('summary.daily.12.actual_minor', '4500')
         ->where('starting_categories', [
             ['id' => $food->id, 'path' => 'Food', 'actual_minor' => '4500'],
             ['id' => $dining->id, 'path' => 'Food > Dining', 'actual_minor' => '5000'],
@@ -67,7 +67,7 @@ test('a month without limits offers active categories with spending without crea
     $this->assertDatabaseCount('budgets', 0);
 });
 
-test('budgeted categories show monthly and clipped weekly net spending using report allocations', function () {
+test('budgeted categories show monthly and cumulative daily net spending using report allocations', function () {
     $this->travelTo(CarbonImmutable::parse('2026-09-20 12:00:00', 'America/Lima'));
     $owner = User::factory()->create();
     $food = Category::factory()->for($owner, 'owner')->create(['name' => 'Food']);
@@ -108,30 +108,26 @@ test('budgeted categories show monthly and clipped weekly net spending using rep
     ])->assertSessionHasNoErrors();
 
     $this->get('/budgets?month=2026-08&currency=PEN')->assertInertia(fn (Assert $page) => $page
-        ->where('weeks', [
-            ['date_from' => '2026-08-01', 'date_to' => '2026-08-02'],
-            ['date_from' => '2026-08-03', 'date_to' => '2026-08-09'],
-            ['date_from' => '2026-08-10', 'date_to' => '2026-08-16'],
-            ['date_from' => '2026-08-17', 'date_to' => '2026-08-23'],
-            ['date_from' => '2026-08-24', 'date_to' => '2026-08-30'],
-            ['date_from' => '2026-08-31', 'date_to' => '2026-08-31'],
-        ])
+        ->has('summary.daily', 31)
+        ->where('summary.daily.0.actual_minor', '4000')
+        ->where('summary.daily.1.actual_minor', '6000')
+        ->where('summary.daily.2.actual_minor', '10900')
         ->has('budgets', 3)
         ->has('starting_categories', 0)
         ->where('summary.limit_minor', '5500')
         ->where('summary.actual_minor', '650')
         ->where('summary.remaining_minor', '4850')
-        ->where('summary.weekly_actuals_minor', ['6000', '4900', '750', '-12000', '0', '1000'])
+        ->where('summary.daily.30.actual_minor', '650')
         ->where('budgets.0.category.path', 'Food')
         ->where('budgets.0.actual_minor', '650')
         ->where('budgets.0.remaining_minor', '-150')
-        ->where('budgets.0.weekly_actuals_minor', ['6000', '4900', '750', '-12000', '0', '1000'])
+        ->where('budgets.0.daily.30.actual_minor', '650')
         ->where('budgets.1.category.path', 'Food > Dining')
         ->where('budgets.1.category.id', $dining->id)
         ->where('budgets.1.category.parent_budget_id', fn ($id) => $id !== null)
         ->where('budgets.1.actual_minor', '-5100')
         ->where('budgets.1.remaining_minor', '8100')
-        ->where('budgets.1.weekly_actuals_minor', ['2000', '4900', '0', '-12000', '0', '0'])
+        ->where('budgets.1.daily.30.actual_minor', '-5100')
         ->where('budgets.2.category.path', 'Transport')
         ->where('budgets.2.actual_minor', '0'));
 
@@ -164,7 +160,8 @@ test('calendar months and currencies have independent limits and include actuals
     $this->get('/budgets')->assertInertia(fn (Assert $page) => $page
         ->where('budgets.0.limit_minor', '10000')
         ->where('budgets.0.actual_minor', '123')
-        ->where('budgets.0.weekly_actuals_minor', ['0', '0', '123', '0', '0']));
+        ->where('budgets.0.daily.13.actual_minor', '123')
+        ->where('budgets.0.daily.14.actual_minor', null));
     $this->get('/budgets?month=2026-09&currency=USD')->assertInertia(fn (Assert $page) => $page
         ->where('budgets.0.limit_minor', '8000')
         ->where('budgets.0.actual_minor', '234'));
@@ -172,8 +169,9 @@ test('calendar months and currencies have independent limits and include actuals
         ->where('budgets.0.limit_minor', '7000')
         ->where('budgets.0.actual_minor', '0'));
     $this->get('/budgets?month=2026-10&currency=USD')->assertInertia(fn (Assert $page) => $page
-        ->has('budgets', 0)
-        ->where('category_options.0.id', $category->id));
+        ->has('budgets', 1)
+        ->where('summary.limit_minor', '8000')
+        ->has('category_options', 0));
 });
 
 test('historical budgets follow current category names and rollups and can be updated or removed after archival', function () {
@@ -207,10 +205,9 @@ test('historical budgets follow current category names and rollups and can be up
         ->where('budgets.2.actual_minor', '2500'));
     $budget = $historical->inertiaProps('budgets.2.id');
     $this->get('/budgets?month=2026-09&currency=USD')->assertInertia(fn (Assert $page) => $page
-        ->has('budgets', 0)
-        ->where('category_options.0.id', $food->id)
-        ->where('category_options.1.id', $leisure->id)
-        ->has('category_options', 2));
+        ->has('budgets', 3)
+        ->where('budgets.2.category.archived', true)
+        ->has('category_options', 0));
     $this->postJson('/budgets', ['category_id' => $dining->id, 'month' => '2026-09', 'currency' => 'USD', 'amount' => '50.00'])
         ->assertUnprocessable()->assertJsonValidationErrors('category_id');
 
@@ -288,4 +285,105 @@ test('the budget workspace and writes are scoped to the authenticated owner', fu
     $this->actingAs($other)->get('/budgets')->assertInertia(fn (Assert $page) => $page
         ->where('budgets.0.id', $otherBudget)
         ->where('budgets.0.limit_minor', '1000'));
+});
+test('limits carry forward until their next change and stopping one never revives an older limit', function () {
+    $owner = User::factory()->create();
+    $category = Category::factory()->for($owner, 'owner')->create();
+    $budget = Budget::factory()->for($owner, 'owner')->create(['category_id' => $category->id, 'month' => '2026-01', 'limit_minor' => 31000]);
+    $this->actingAs($owner);
+    $this->get('/budgets?month=2026-05')->assertInertia(fn (Assert $page) => $page->where('summary.limit_minor', '31000'));
+    $this->put("/budgets/{$budget->id}", ['month' => '2026-06', 'amount' => '600'])->assertSessionHasNoErrors();
+    $this->get('/budgets?month=2026-05')->assertInertia(fn (Assert $page) => $page->where('summary.limit_minor', '31000'));
+    $july = $this->get('/budgets?month=2026-07')->assertInertia(fn (Assert $page) => $page->where('summary.limit_minor', '60000'));
+    $id = $july->inertiaProps('budgets.0.id');
+    $this->delete("/budgets/{$id}", ['month' => '2026-07'])->assertSessionHasNoErrors();
+    $this->get('/budgets?month=2026-06')->assertInertia(fn (Assert $page) => $page->where('summary.limit_minor', '60000'));
+    $this->get('/budgets?month=2026-08')->assertInertia(fn (Assert $page) => $page->has('budgets', 0));
+    $this->post('/budgets', ['category_id' => $category->id, 'currency' => 'PEN', 'month' => '2026-07', 'amount' => '20'])->assertSessionHasNoErrors();
+    $this->get('/budgets?month=2026-08')->assertInertia(fn (Assert $page) => $page->where('summary.limit_minor', '2000'));
+});
+test('reporting periods prorate monthly changes and return cumulative actuals, pace and twelve periods of history', function () {
+    $this->travelTo(CarbonImmutable::parse('2026-06-02 12:00:00', 'America/Lima'));
+    $owner = User::factory()->create();
+    $category = Category::factory()->for($owner, 'owner')->create();
+    $plans = Budget::factory()->for($owner, 'owner');
+    $plans->create(['category_id' => $category->id, 'month' => '2026-01', 'limit_minor' => 31000]);
+    $plans->create(['category_id' => $category->id, 'month' => '2026-06', 'limit_minor' => 60000]);
+    $transactions = Transaction::factory()->for($owner, 'owner')->for($category)->pen();
+    $transactions->create(['occurred_on' => '2026-05-30', 'amount_minor' => 2500]);
+    $transactions->create(['occurred_on' => '2026-06-01', 'amount_minor' => 1000]);
+    $transactions->refund()->create(['occurred_on' => '2026-06-02', 'amount_minor' => 100]);
+    $transactions->create(['occurred_on' => '2026-06-03', 'amount_minor' => 500]);
+    $this->actingAs($owner);
+    $this->get('/budgets?period=custom&date_from=2026-05-30&date_to=2026-06-04')->assertInertia(fn (Assert $page) => $page
+        ->where('summary.limit_minor', '10000')
+        ->where('summary.actual_minor', '3400')
+        ->where('summary.daily.1.pace_minor', '2000')
+        ->where('summary.daily.2.actual_minor', '3500')
+        ->where('summary.daily.3.actual_minor', '3400')
+        ->where('summary.daily.4.actual_minor', null)
+        ->where('summary.daily.5.pace_minor', '10000')
+        ->where('summary.history.11.period.date_from', '2026-05-24')
+        ->where('summary.history.11.limit_minor', '6000'));
+    $this->get('/budgets?period=week&anchor=2026-04-30')->assertInertia(fn (Assert $page) => $page
+        ->where('summary.limit_minor', '7133')
+        ->where('period.date_from', '2026-04-27')
+        ->where('period.date_to', '2026-05-03'));
+    $this->get('/budgets?period=quarter&anchor=2026-06-02')->assertInertia(fn (Assert $page) => $page
+        ->where('summary.limit_minor', '122000')
+        ->where('summary.history.11.limit_minor', '93000'));
+    $this->get('/budgets?period=year&anchor=2026-06-02')->assertInertia(fn (Assert $page) => $page
+        ->where('summary.limit_minor', '575000')
+        ->where('summary.actual_minor', '3400')
+        ->has('summary.daily', 365)
+        ->where('summary.daily.364.pace_minor', '575000')
+        ->has('budgets.0.history', 12)
+        ->where('budgets.0.history.0.period.date_from', '2014-01-01')
+        ->where('budgets.0.history.11.limit_minor', null));
+    $this->getJson('/budgets?period=custom&date_from=2026-06-01&date_to=2026-05-31')->assertUnprocessable();
+});
+test('budget groups belong to categories, inherit from parents and accept explicit overrides only for the owner', function () {
+    $owner = User::factory()->create();
+    $food = Category::factory()->for($owner, 'owner')->create(['name' => 'Food']);
+    $child = Category::factory()->for($owner, 'owner')->for($food, 'parent')->create(['name' => 'Dining']);
+    $other = Category::factory()->create();
+    Budget::factory()->for($owner, 'owner')->create(['category_id' => $child->id]);
+    $this->actingAs($owner);
+    $this->putJson("/budgets/categories/{$other->id}/group", ['group' => 'needs'])->assertNotFound();
+    $this->putJson("/budgets/categories/{$food->id}/group", ['group' => 'other'])->assertUnprocessable();
+    $this->put("/budgets/categories/{$food->id}/group", ['group' => 'needs'])->assertRedirect();
+    $this->get('/budgets')->assertInertia(fn (Assert $page) => $page
+        ->has('classifications', 2)
+        ->where('budgets.0.category.group', 'needs')
+        ->where('classifications.1.override', null));
+    foreach (['wants', 'savings', 'unclassified', null] as $group) {
+        $this->put("/budgets/categories/{$child->id}/group", ['group' => $group])->assertRedirect();
+        $this->get('/budgets')->assertInertia(fn (Assert $page) => $page
+            ->where('budgets.0.category.group', $group ?? 'needs')
+            ->where('classifications.1.override', $group));
+    }
+});
+test('prorated totals equal the visible allocations and handle changes in parent coverage', function () {
+    $this->travelTo(CarbonImmutable::parse('2026-04-10 12:00:00', 'America/Lima'));
+    $owner = User::factory()->create();
+    $food = Category::factory()->for($owner, 'owner')->create(['name' => 'Food']);
+    $child = Category::factory()->for($owner, 'owner')->for($food, 'parent')->create(['name' => 'Dining']);
+    $health = Category::factory()->for($owner, 'owner')->create(['name' => 'Health']);
+    $plans = Budget::factory()->for($owner, 'owner');
+    $plans->create(['category_id' => $child->id, 'month' => '2026-01', 'limit_minor' => 3000]);
+    $plans->create(['category_id' => $food->id, 'month' => '2026-02', 'limit_minor' => 10000]);
+    $plans->create(['category_id' => $health->id, 'month' => '2026-02', 'limit_minor' => 10000]);
+    $transactions = Transaction::factory()->for($owner, 'owner')->for($child)->pen();
+    $transactions->create(['occurred_on' => '2026-01-10', 'amount_minor' => 900]);
+    $transactions->create(['occurred_on' => '2026-02-10', 'amount_minor' => 400]);
+    $this->actingAs($owner)->get('/budgets?period=quarter&anchor=2026-01-15')->assertInertia(fn (Assert $page) => $page
+        ->where('summary.limit_minor', '43000')
+        ->where('summary.actual_minor', '1300')
+        ->where('budgets.0.actual_minor', '400')
+        ->where('budgets.1.actual_minor', '1300'));
+    $this->get('/budgets?period=custom&date_from=2026-04-01&date_to=2026-04-01')->assertInertia(fn (Assert $page) => $page
+        ->where('budgets.0.limit_minor', '333')
+        ->where('budgets.2.limit_minor', '333')
+        ->where('summary.limit_minor', '666')
+        ->where('summary.daily.0.pace_minor', '666'));
 });

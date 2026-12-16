@@ -6,7 +6,7 @@ use App\Models\Transaction;
 use App\Models\User;
 use Carbon\CarbonImmutable;
 
-test('the budgets workspace manages limits and shows monthly and weekly progress on desktop and mobile', function () {
+test('the budgets workspace manages limits and shows progress on desktop and mobile', function () {
     $this->travelTo(CarbonImmutable::parse('2026-09-12 12:00:00', 'America/Lima'));
     $owner = User::factory()->create();
     $food = Category::factory()->for($owner, 'owner')->create(['name' => 'Food']);
@@ -28,21 +28,21 @@ test('the budgets workspace manages limits and shows monthly and weekly progress
 
     $page = visit('/')->resize(1280, 800)
         ->click('[data-test="nav-budgets"]')
-        ->assertSee('No limits for August 2026 in PEN')
-        ->assertSeeIn('[aria-label="Monthly progress"]', 'S/ 370.95 spent')
+        ->assertSee('Spending in active categories')
+        ->assertSeeIn('[aria-label="Budget progress"]', 'S/ 370.95 spent')
         ->assertSeeIn('[aria-label="Spending by category"]', 'S/ 257.20')
         ->screenshot(filename: 'budgets-start')
         ->click('[aria-label="Set limit for Food > Dining"]')
         ->assertSeeIn('#budget-category-trigger', 'Dining')
         ->assertValue('#budget-amount', '')
         ->press('Cancel')
-        ->click('This month')
+        ->click('[aria-label="Next month"]')
         ->assertSee('No limits for September 2026 in PEN')
         ->assertPresent('header [data-test="period-controls"]')
         ->assertPresent('[data-test="budgets-context-bar"] [data-test="reporting-currency-pen"]')
         ->assertPresent('[data-test="budget-limits-header"] button')
         ->click('[aria-label="Previous month"]')
-        ->assertSee('No limits for August 2026 in PEN')
+        ->assertSee('Spending in active categories')
         ->click('Add limit')
         ->click('#budget-category-trigger')
         ->click("[data-test=\"budget-category-option-{$food->id}\"]")
@@ -50,11 +50,10 @@ test('the budgets workspace manages limits and shows monthly and weekly progress
         ->click('[role="dialog"] button[type="submit"]')
         ->assertNotPresent('[role="dialog"]')
         ->assertSee('Budget limit added.')
-        ->assertSeeIn('[aria-label="Monthly progress"]', 'S/ 370.95')
-        ->assertSeeIn('[aria-label="Weekly net spending"]', '1–2 Aug')
-        ->assertSeeIn('[aria-label="Weekly net spending"]', 'S/ 178.60')
-        ->assertSeeIn('[aria-label="Weekly net spending"]', '−S/ 21.25')
-        ->assertSeeIn('[aria-label="Weekly net spending"]', '31 Aug')
+        ->assertSeeIn('[aria-label="Budget progress"]', 'S/ 370.95')
+        ->assertPresent('[data-test="budget-spending-chart"]')
+        ->assertSeeIn('[aria-label="Budget progress"]', '74% used')
+        ->assertSeeIn('[aria-label="Budget progress"]', '0 days left')
         ->click('Add limit')
         ->click('#budget-category-trigger')
         ->assertNotPresent("[data-test=\"budget-category-option-{$food->id}\"]")
@@ -67,25 +66,24 @@ test('the budgets workspace manages limits and shows monthly and weekly progress
         ->click('[role="dialog"] button[type="submit"]')
         ->assertSee('Dining')
         ->assertSee('−S/ 17.20')
-        ->assertSeeIn('[aria-label="Monthly progress"]', 'S/ 129.05 left')
+        ->assertSeeIn('[aria-label="Budget progress"]', 'S/ 129.05 left')
         ->click('[data-test="budgets-context-bar"] button')
         ->assertScript('document.querySelectorAll(\'[data-test="budget-row"]\').length === 1')
         ->assertSeeIn('[data-test="budget-row"]', 'Food > Dining')
-        ->click('[aria-label="Show weekly spending for Food > Dining"]')
+        ->click('[aria-label="Show budget for Food > Dining"]')
         ->assertSeeIn('[data-test="budget-details"]', 'S/ 17.20 over limit')
-        ->assertSeeIn('[aria-label="Weekly net spending"]', 'S/ 178.60')
-        ->assertDontSeeIn('[aria-label="Weekly net spending"]', '−S/ 21.25')
+        ->assertSeeIn('[aria-label="Budget progress"]', '107% used')
         ->click('[data-test="budgets-context-bar"] button')
         ->click('[aria-label="Actions for Food"]')
         ->click('Edit limit')
         ->assertValue('#budget-amount', '500.00')
         ->fill('#budget-amount', '550')
         ->press('Save limit')
-        ->assertSeeIn('[aria-label="Monthly progress"]', 'S/ 179.05 left')
+        ->assertSeeIn('[aria-label="Budget progress"]', 'S/ 179.05 left')
         ->click('USD')
         ->assertSee('No limits for August 2026 in USD')
         ->click('PEN')
-        ->assertSeeIn('[aria-label="Monthly progress"]', 'S/ 550.00');
+        ->assertSeeIn('[aria-label="Budget progress"]', 'S/ 550.00');
 
     foreach ([
         ['Health', 20000, 8250, 5], ['Housing', 155000, 155000, 1], ['Insurance', 30000, 12850, 7],
@@ -100,24 +98,24 @@ test('the budgets workspace manages limits and shows monthly and weekly progress
     }
 
     $page->refresh()
-        ->assertSeeIn('[data-test="budget-details"]', 'Monthly budget')
+        ->assertSeeIn('[data-test="budget-details"]', 'All budgets')
         ->assertScript('document.documentElement.scrollHeight <= window.innerHeight + 1')
-        ->assertScript('Math.abs(document.querySelector(\'[data-test="budget-scroll"]\').getBoundingClientRect().right - document.querySelector(\'[data-test="budgets-context-bar"]\').getBoundingClientRect().right) <= 2')
+        ->assertScript('document.querySelector(\'[data-test="budget-scroll"]\').getBoundingClientRect().right < document.querySelector(\'[data-test="budget-details"]\').getBoundingClientRect().left')
         ->assertScript('() => { const table = document.querySelector(\'[data-test="budget-scroll"]\'); return table.scrollHeight > table.clientHeight; }')
         ->assertNoJavaScriptErrors()
         ->screenshot(filename: 'budgets-desktop')
-        ->click('[aria-label="Show weekly spending for Food > Dining"]')
+        ->click('[aria-label="Show budget for Food > Dining"]')
         ->click('View in Breakdown')
         ->assertPathIs('/breakdown')
         ->assertQueryStringHas('category', (string) $dining->id)
         ->assertQueryStringHas('anchor', '2026-08-01')
         ->click('[data-test="nav-budgets"]')
-        ->assertQueryStringHas('month', '2026-08')
+        ->assertQueryStringHas('period', 'month')
         ->assertQueryStringHas('currency', 'PEN')
         ->resize(390, 844)
-        ->click('[aria-label="Show weekly spending for Food > Dining"]')
+        ->click('[aria-label="Show budget for Food > Dining"]')
         ->assertSeeIn('[data-test="budget-details"]', 'S/ 17.20 over limit')
-        ->assertSee('Weekly net spending')
+        ->assertSee('Cumulative spending')
         ->assertScript('document.documentElement.scrollWidth <= window.innerWidth')
         ->screenshot(filename: 'budgets-mobile');
 
@@ -126,13 +124,96 @@ test('the budgets workspace manages limits and shows monthly and weekly progress
         ->press('Remove limit')
         ->assertSee('Budget limit removed.')
         ->assertNotPresent('[aria-label="Actions for Food > Dining"]')
-        ->assertSeeIn('[data-test="budget-details"]', 'Monthly budget')
-        ->click('[aria-label="Show weekly spending for Food"]')
-        ->assertSeeIn('[aria-label="Monthly progress"]', 'S/ 370.95')
-        ->click('[aria-label="Choose month"]')
-        ->click('[aria-label="July 2026"]')
+        ->assertSeeIn('[data-test="budget-details"]', 'All budgets')
+        ->click('[aria-label="Show budget for Food"]')
+        ->assertSeeIn('[aria-label="Budget progress"]', 'S/ 370.95')
+        ->click('[aria-label="Previous month"]')
         ->assertSee('No limits for July 2026 in PEN')
-        ->click('This month')
-        ->assertSee('No limits for September 2026 in PEN')
+        ->click('[aria-label="Next month"]')
+        ->assertSee('August 2026')
+        ->click('[aria-label="Next month"]')
+        ->assertSee('September 2026')
+        ->assertSeeIn('[aria-label="Budget progress"]', 'S/ 5,050.00 left')
+        ->assertNoJavaScriptErrors();
+});
+test('current budgets forecast cumulative spending, compare history and allocate the plan across category groups', function () {
+    $this->travelTo(CarbonImmutable::parse('2026-12-17 12:00:00', 'America/Lima'));
+    $owner = User::factory()->create();
+    $food = Category::factory()->for($owner, 'owner')->create(['name' => 'Food']);
+    $dining = Category::factory()->for($owner, 'owner')->for($food, 'parent')->create(['name' => 'Dining']);
+    $this->actingAs($owner);
+    foreach ([
+        [$food, 'needs', 93000, 44200, 5],
+        [$dining, 'wants', 31000, 18400, 11],
+        ['Health', 'needs', 25000, 7800, 15],
+        ['Housing', 'needs', 155000, 155000, 1],
+        ['Travel', 'wants', 50000, 12400, 13],
+        ['Emergency fund', 'savings', 60000, 18000, 8],
+        ['Shopping', 'wants', 35000, 37100, 16],
+        ['Transport', 'needs', 40000, 10300, 3],
+        ['Utilities', 'needs', 30000, 14500, 7],
+    ] as [$category, $group, $limit, $spent, $day]) {
+        if (is_string($category)) {
+            $category = Category::factory()->for($owner, 'owner')->create(['name' => $category]);
+        }
+        $this->put("/budgets/categories/{$category->id}/group", ['group' => $group])->assertRedirect();
+        Budget::factory()->for($owner, 'owner')->create(['category_id' => $category->id, 'month' => '2026-01', 'limit_minor' => $limit]);
+        $transactions = Transaction::factory()->for($owner, 'owner')->for($category)->pen();
+        $transactions->create(['occurred_on' => sprintf('2026-12-%02d', $day), 'amount_minor' => $spent]);
+        foreach (range(1, 11) as $month) {
+            $transactions->create(['occurred_on' => sprintf('2026-%02d-10', $month), 'amount_minor' => intdiv($spent * (10 + ($month * 7) % 12), 10)]);
+        }
+    }
+
+    visit('/budgets')->resize(1280, 800)
+        ->assertSee('December 2026')
+        ->assertSee('14 days left')
+        ->assertSee('Original / week')
+        ->assertSee('Remaining / week')
+        ->assertSee('Forecast')
+        ->assertPresent('[data-test="budget-spending-chart"] .recharts-reference-line-label, [data-test="budget-spending-chart"] .recharts-label')
+        ->assertScript('document.querySelectorAll(\'[data-test="budget-spending-chart"] .recharts-line-curve\').length === 3')
+        ->assertScript('() => { const card = document.querySelector(\'[data-test="budget-details"]\'); return card.scrollWidth <= card.clientWidth && card.querySelector("svg.recharts-surface").getBoundingClientRect().width > 300; }')
+        ->screenshot(filename: 'budgets-overview')
+        ->click('History')
+        ->assertSee('Previous 12 months')
+        ->assertSee('Nov 2026')
+        ->screenshot(filename: 'budgets-history')
+        ->click('Planning')
+        ->assertPresent('[data-test="allocation-treemap"] rect')
+        ->assertSeeIn('[data-test="budget-planning"] dl', 'S/ 600.00')
+        ->screenshot(filename: 'budgets-planning')
+        ->click('[aria-label="Show budget for Food"]')
+        ->assertSeeIn('[data-test="budget-planning"] dl', 'S/ 620.00')
+        ->assertSeeIn('[data-test="budget-planning"] dl', 'S/ 310.00')
+        ->select('select[aria-label="Group for Food > Dining"]', '')
+        ->assertSeeIn('[data-test="budget-planning"] dl', 'S/ 930.00')
+        ->click('Overview')
+        ->assertSeeIn('[aria-label="Budget progress"]', 'S/ 304.00 left')
+        ->assertSeeIn('[aria-label="Budget progress"]', 'S/ 210.00')
+        ->assertSeeIn('[aria-label="Budget progress"]', 'S/ 152.00')
+        ->assertSeeIn('[aria-label="Cumulative spending"]', 'S/ 1,141.53')
+        ->click('[aria-label="Show all budgets"]')
+        ->click('[aria-label="Period unit"]')
+        ->click('[role="option"]:has-text("Week")')
+        ->assertQueryStringHas('period', 'week')
+        ->assertSee('Original / day')
+        ->click('[data-test="nav-trends"]')
+        ->assertQueryStringHas('period', 'week')
+        ->click('[data-test="nav-budgets"]')
+        ->assertQueryStringHas('period', 'week')
+        ->click('[aria-label="Period unit"]')
+        ->click('[role="option"]:has-text("Year")')
+        ->assertQueryStringHas('period', 'year')
+        ->assertSee('Original / month')
+        ->click('[aria-label="Actions for Food"]')
+        ->click('Edit limit')
+        ->assertValue('#budget-month', '2026-12')
+        ->assertValue('#budget-amount', '930.00')
+        ->fill('#budget-amount', '960')
+        ->press('Save limit')
+        ->assertSee('Budget limit updated.')
+        ->assertQueryStringHas('period', 'year')
+        ->assertSee('S/ 11,190.00')
         ->assertNoJavaScriptErrors();
 });

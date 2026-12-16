@@ -6,7 +6,7 @@ use App\Currency;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
-class IndexTrendsRequest extends FormRequest
+class ReportingPeriodRequest extends FormRequest
 {
     public function authorize(): bool
     {

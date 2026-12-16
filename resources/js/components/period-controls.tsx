@@ -82,7 +82,7 @@ export function PeriodNavigation({
                 </Button>
             )}
             <div
-                className="w-28 min-w-0 text-center sm:w-36 lg:w-52"
+                className="w-36 min-w-0 text-center lg:w-52"
                 title={label}
             >
                 <p className="truncate type-body font-semibold tabular-nums">
@@ -211,7 +211,7 @@ export function PeriodControls({
                 <SelectTrigger
                     size="sm"
                     aria-label="Period unit"
-                    className="hidden shrink-0 md:flex"
+                    className="shrink-0"
                 >
                     <SelectValue />
                 </SelectTrigger>

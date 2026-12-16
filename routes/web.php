@@ -32,6 +32,7 @@ Route::get('/', HomeController::class)
 
 Route::middleware(['auth'])->group(function () {
     Route::get('budgets', [BudgetController::class, 'index'])->name('budgets.index');
+    Route::put('budgets/categories/{category}/group', [BudgetController::class, 'classify'])->whereNumber('category')->name('budgets.classify');
     Route::post('budgets', [BudgetController::class, 'store'])->name('budgets.store');
     Route::put('budgets/{budget}', [BudgetController::class, 'update'])->whereNumber('budget')->name('budgets.update');
     Route::delete('budgets/{budget}', [BudgetController::class, 'destroy'])->whereNumber('budget')->name('budgets.destroy');

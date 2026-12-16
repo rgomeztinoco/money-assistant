@@ -66,7 +66,7 @@ function BudgetRow({
                             type="button"
                             className="cursor-pointer text-left font-medium wrap-anywhere underline-offset-4 after:absolute after:inset-0 hover:underline"
                             aria-pressed={selected}
-                            aria-label={`Show weekly spending for ${budget.category.path}`}
+                            aria-label={`Show budget for ${budget.category.path}`}
                             onClick={onSelect}
                         >
                             {nested
