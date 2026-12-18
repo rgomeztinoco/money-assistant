@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\BreakdownController;
 use App\Http\Controllers\BreakdownTransactionClassificationController;
+use App\Http\Controllers\BudgetController;
 use App\Http\Controllers\CategoryArchivalController;
 use App\Http\Controllers\CategoryController;
 use App\Http\Controllers\DataSourceController;
@@ -30,6 +31,11 @@ Route::get('/', HomeController::class)
     ->name('home');
 
 Route::middleware(['auth'])->group(function () {
+    Route::get('budgets', [BudgetController::class, 'index'])->name('budgets.index');
+    Route::put('budgets/categories/{category}/group', [BudgetController::class, 'classify'])->whereNumber('category')->name('budgets.classify');
+    Route::post('budgets', [BudgetController::class, 'store'])->name('budgets.store');
+    Route::put('budgets/{budget}', [BudgetController::class, 'update'])->whereNumber('budget')->name('budgets.update');
+    Route::delete('budgets/{budget}', [BudgetController::class, 'destroy'])->whereNumber('budget')->name('budgets.destroy');
     Route::post('debts/{debt}/settle', [DebtController::class, 'settle'])->name('debts.settle');
     Route::post('debts/{debt}/entries', [DebtEntryController::class, 'store'])->name('debts.entries.store');
     Route::put('debts/{debt}/entries/{entry}', [DebtEntryController::class, 'update'])->name('debts.entries.update');

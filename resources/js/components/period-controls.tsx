@@ -55,6 +55,53 @@ function moveAnchor(
     return format(moved, 'yyyy-MM-dd');
 }
 
+export function PeriodNavigation({
+    unit,
+    label,
+    href,
+}: {
+    unit: ReportingPeriod['unit'];
+    label: string;
+    href: (direction: -1 | 1) => string | null;
+}) {
+    const previous = href(-1);
+    const next = href(1);
+
+    return (
+        <div className="flex min-w-0 items-center gap-0.5">
+            {previous && (
+                <Button
+                    asChild
+                    size="icon"
+                    variant="ghost"
+                    className="size-8 shrink-0"
+                >
+                    <Link href={previous} aria-label={`Previous ${unit}`}>
+                        <ChevronLeft />
+                    </Link>
+                </Button>
+            )}
+            <div className="w-36 min-w-0 text-center lg:w-52" title={label}>
+                <p className="truncate type-body font-semibold tabular-nums">
+                    {label}
+                </p>
+            </div>
+            {next && (
+                <Button
+                    asChild
+                    size="icon"
+                    variant="ghost"
+                    className="size-8 shrink-0"
+                >
+                    <Link href={next} aria-label={`Next ${unit}`}>
+                        <ChevronRight />
+                    </Link>
+                </Button>
+            )}
+        </div>
+    );
+}
+
 export function PeriodControls({
     period,
     today,
@@ -70,6 +117,9 @@ export function PeriodControls({
         from: parseISO(period.date_from),
         to: parseISO(period.date_to),
     });
+    const anniversary = range?.from && new Date(range.from);
+    anniversary?.setFullYear(anniversary.getFullYear() + 1);
+    const tooLong = !!(anniversary && range?.to && range.to >= anniversary);
     const navigationUnit = period.unit === 'custom' ? 'month' : period.unit;
     const periodLabel = formatReportingPeriod(period);
 
@@ -95,7 +145,7 @@ export function PeriodControls({
     }
 
     function applyRange() {
-        if (range?.from === undefined || range.to === undefined) {
+        if (tooLong || range?.from === undefined || range.to === undefined) {
             return;
         }
 
@@ -114,56 +164,20 @@ export function PeriodControls({
             className="flex min-w-0 items-center justify-end gap-1"
             data-test="period-controls"
         >
-            <div className="flex min-w-0 items-center gap-0.5">
-                <Button
-                    asChild
-                    size="icon"
-                    variant="ghost"
-                    className="size-8 shrink-0"
-                >
-                    <Link
-                        href={href({
-                            unit: navigationUnit,
-                            anchor: moveAnchor(
-                                period.anchor,
-                                navigationUnit,
-                                -1,
-                            ),
-                        })}
-                        aria-label={`Previous ${navigationUnit}`}
-                    >
-                        <ChevronLeft />
-                    </Link>
-                </Button>
-                <div
-                    className="w-28 min-w-0 text-center sm:w-36 lg:w-52"
-                    title={periodLabel}
-                >
-                    <p className="truncate type-body font-semibold tabular-nums">
-                        {periodLabel}
-                    </p>
-                </div>
-                <Button
-                    asChild
-                    size="icon"
-                    variant="ghost"
-                    className="size-8 shrink-0"
-                >
-                    <Link
-                        href={href({
-                            unit: navigationUnit,
-                            anchor: moveAnchor(
-                                period.anchor,
-                                navigationUnit,
-                                1,
-                            ),
-                        })}
-                        aria-label={`Next ${navigationUnit}`}
-                    >
-                        <ChevronRight />
-                    </Link>
-                </Button>
-            </div>
+            <PeriodNavigation
+                unit={navigationUnit}
+                label={periodLabel}
+                href={(direction) =>
+                    href({
+                        unit: navigationUnit,
+                        anchor: moveAnchor(
+                            period.anchor,
+                            navigationUnit,
+                            direction,
+                        ),
+                    })
+                }
+            />
 
             <Button
                 asChild
@@ -197,7 +211,7 @@ export function PeriodControls({
                 <SelectTrigger
                     size="sm"
                     aria-label="Period unit"
-                    className="hidden shrink-0 md:flex"
+                    className="shrink-0"
                 >
                     <SelectValue />
                 </SelectTrigger>
@@ -236,6 +250,14 @@ export function PeriodControls({
                         defaultMonth={range?.from}
                         numberOfMonths={2}
                     />
+                    {tooLong && (
+                        <p
+                            role="alert"
+                            className="px-2 text-sm text-destructive"
+                        >
+                            Select a range of one year or less.
+                        </p>
+                    )}
                     <div className="flex items-center justify-between gap-3 border-t px-2 pt-2">
                         <Button asChild variant="ghost" size="sm">
                             <Link
@@ -252,7 +274,8 @@ export function PeriodControls({
                             size="sm"
                             disabled={
                                 range?.from === undefined ||
-                                range.to === undefined
+                                range.to === undefined ||
+                                tooLong
                             }
                             onClick={applyRange}
                         >
