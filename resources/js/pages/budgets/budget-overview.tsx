@@ -1,3 +1,4 @@
+import { differenceInCalendarDays, parseISO } from 'date-fns';
 import {
     CartesianGrid,
     Line,
@@ -78,7 +79,14 @@ export function BudgetOverview({
 }) {
     const days = amounts.daily.length;
     const elapsed = amounts.daily.filter((day) => day.date <= today).length;
-    const daysLeft = days - elapsed;
+    const end = parseISO(period.date_to);
+    const daysLeft = Math.max(
+        0,
+        Math.min(
+            differenceInCalendarDays(end, parseISO(today)),
+            differenceInCalendarDays(end, parseISO(period.date_from)) + 1,
+        ),
+    );
     const unit = allowanceUnit(period.unit, days);
     const spent = BigInt(amounts.actual_minor);
     const limit =
@@ -150,12 +158,9 @@ export function BudgetOverview({
                                   ? 'Zero limit'
                                   : `${roundedRatio(spent * 100n, limit)}% used`}
                         </span>
-                        {days > 0 && (
-                            <span>
-                                {daysLeft} {daysLeft === 1 ? 'day' : 'days'}{' '}
-                                left
-                            </span>
-                        )}
+                        <span>
+                            {daysLeft} {daysLeft === 1 ? 'day' : 'days'} left
+                        </span>
                     </div>
                 </div>
                 {limit !== null && (

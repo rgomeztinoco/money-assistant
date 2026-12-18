@@ -40,34 +40,34 @@ final class ReadBudgets
             ->get();
         $series = $categories->map(fn () => new BudgetSeries);
         $summary = new BudgetSeries;
-        $active = [];
-        $months = [];
-        $monthly = [];
+        $effectiveLimits = [];
+        $periodMonths = [];
+        $categorySchedules = [];
         $index = 0;
         for ($date = $start->startOfMonth(); $date <= $period->dateTo; $date = $date->addMonth()) {
             $month = $date->format('Y-m');
             while (isset($changes[$index]) && $changes[$index]->month <= $month) {
                 $change = $changes[$index++];
                 if ($change->limit_minor > 0 && $categories->has($change->category_id)) {
-                    $active[$change->category_id] = $change;
+                    $effectiveLimits[$change->category_id] = $change;
                 } else {
-                    unset($active[$change->category_id]);
+                    unset($effectiveLimits[$change->category_id]);
                 }
             }
 
             $inPeriod = $date->endOfMonth() >= $period->dateFrom;
             if ($inPeriod) {
-                $months[] = $month;
+                $periodMonths[] = $month;
             }
-            foreach ($active as $id => $budget) {
+            foreach ($effectiveLimits as $id => $budget) {
                 $series[$id]->plan($month, $budget->limit_minor);
-                if ($inPeriod && ! isset($active[$categories[$id]->parent_id])) {
+                if ($inPeriod && ! isset($effectiveLimits[$categories[$id]->parent_id])) {
                     $summary->plan($month, $budget->limit_minor);
                 }
 
                 if ($inPeriod) {
                     $days = $date->endOfMonth()->min($period->dateTo)->day - $date->max($period->dateFrom)->day + 1;
-                    $monthly[$id][$month] = [
+                    $categorySchedules[$id][$month] = [
                         'id' => $budget->id,
                         'limit_minor' => (string) $budget->limit_minor,
                         'period_minor' => BudgetSeries::prorate(ExactInteger::from($budget->limit_minor), $days, $date->daysInMonth)->value(),
@@ -78,15 +78,15 @@ final class ReadBudgets
 
         $activeOptions = $this->taxonomy->activeOptions($owner);
         $summaryCategoryIds = [];
-        if ($monthly === []) {
+        if ($categorySchedules === []) {
             foreach ($activeOptions as $option) {
                 if ($option['parent_id'] === null) {
                     $summaryCategoryIds[$option['id']] = true;
                 }
             }
         } else {
-            foreach (array_keys($monthly) as $id) {
-                if (! isset($monthly[$categories[$id]->parent_id])) {
+            foreach (array_keys($categorySchedules) as $id) {
+                if (! isset($categorySchedules[$categories[$id]->parent_id])) {
                     $summaryCategoryIds[$id] = true;
                 }
             }
@@ -115,7 +115,7 @@ final class ReadBudgets
                 'override' => $categories[$id]->budget_group,
                 'group' => $groups[$id],
             ];
-            if (! isset($monthly[$id])) {
+            if (! isset($categorySchedules[$id])) {
                 $options[] = $option;
                 $unbudgeted[] = [
                     'category' => ['id' => $id, 'path' => $option['path']],
@@ -126,7 +126,7 @@ final class ReadBudgets
         }
 
         $rows = [];
-        foreach ($monthly as $id => $schedule) {
+        foreach ($categorySchedules as $id => $schedule) {
             $category = $categories[$id];
             $parent = $category->parent_id === null ? null : $categories->get($category->parent_id);
             $rows[] = [
@@ -135,7 +135,7 @@ final class ReadBudgets
                 'category' => [
                     'id' => $category->id,
                     'name' => $category->name,
-                    'parent_budget_id' => isset($monthly[$parent?->id]) ? reset($monthly[$parent->id])['id'] : null,
+                    'parent_budget_id' => isset($categorySchedules[$parent?->id]) ? reset($categorySchedules[$parent->id])['id'] : null,
                     'path' => $parent === null ? $category->name : $parent->name.' > '.$category->name,
                     'group' => $groups[$id],
                     'archived' => $category->archived_at !== null,
@@ -148,7 +148,7 @@ final class ReadBudgets
         return [
             'group_options' => array_map(fn (BudgetGroup $group) => ['value' => $group->value, 'label' => $group->name], BudgetGroup::cases()),
             'classifications' => $classifications,
-            'months' => $months,
+            'months' => $periodMonths,
             'currency' => $currency->value,
             'period' => $period->data(),
             'currency_filter' => $currency->value,

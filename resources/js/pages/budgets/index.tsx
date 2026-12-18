@@ -92,7 +92,9 @@ export default function Budgets({
         categoryId?: number;
     } | null>(null);
     const [removing, setRemoving] = useState<Budget | null>(null);
-    const [selectedId, setSelectedId] = useState<number | null>(null);
+    const [selectedCategoryId, setSelectedCategoryId] = useState<number | null>(
+        null,
+    );
     const [showAll, setShowAll] = useState(false);
     const [overOnly, setOverOnly] = useState(false);
     const details = useRef<HTMLDivElement>(null);
@@ -105,15 +107,23 @@ export default function Budgets({
     );
     const filtered = overOnly && over.length > 0;
     const visible = filtered ? over : budgets;
-    const active = unbudgeted.filter((row) => row.daily.length > 0);
-    const withoutLimits = filtered ? [] : showAll ? unbudgeted : active;
+    const categoriesWithActivity = unbudgeted.filter(
+        (row) => row.daily.length > 0,
+    );
+    const withoutLimits = filtered
+        ? []
+        : showAll
+          ? unbudgeted
+          : categoriesWithActivity;
     const showDetails = visible.length > 0 || withoutLimits.length > 0;
     const selected = [...visible, ...withoutLimits].find(
-        (row) => row.category.id === selectedId,
+        (row) => row.category.id === selectedCategoryId,
     );
 
-    function selectBudget(id: number) {
-        setSelectedId(id === selectedId ? null : id);
+    function selectCategory(categoryId: number) {
+        setSelectedCategoryId(
+            categoryId === selectedCategoryId ? null : categoryId,
+        );
         details.current?.scrollIntoView({ block: 'nearest' });
     }
 
@@ -154,7 +164,7 @@ export default function Budgets({
                             variant={filtered ? 'secondary' : 'outline'}
                             aria-pressed={filtered}
                             onClick={() => {
-                                setSelectedId(null);
+                                setSelectedCategoryId(null);
                                 setOverOnly(!filtered);
                             }}
                         >
@@ -192,8 +202,8 @@ export default function Budgets({
                                 budgets={visible}
                                 unbudgeted={withoutLimits}
                                 currency={currency}
-                                selectedId={selectedId}
-                                onSelect={selectBudget}
+                                selectedId={selectedCategoryId}
+                                onSelect={selectCategory}
                                 onEdit={(budget) => setEditing({ budget })}
                                 onRemove={setRemoving}
                                 onAdd={(categoryId) =>
@@ -225,29 +235,31 @@ export default function Budgets({
                                 </EmptyHeader>
                             </Empty>
                         )}
-                        {!filtered && active.length < unbudgeted.length && (
-                            <Button
-                                variant="ghost"
-                                size="sm"
-                                className="shrink-0 rounded-none border-t"
-                                aria-expanded={showAll}
-                                onClick={() => {
-                                    if (
-                                        showAll &&
-                                        selected?.daily.length === 0
-                                    ) {
-                                        setSelectedId(null);
-                                    }
+                        {!filtered &&
+                            categoriesWithActivity.length <
+                                unbudgeted.length && (
+                                <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    className="shrink-0 rounded-none border-t"
+                                    aria-expanded={showAll}
+                                    onClick={() => {
+                                        if (
+                                            showAll &&
+                                            selected?.daily.length === 0
+                                        ) {
+                                            setSelectedCategoryId(null);
+                                        }
 
-                                    setShowAll(!showAll);
-                                }}
-                            >
-                                {showAll ? <ChevronUp /> : <ChevronDown />}
-                                {showAll
-                                    ? 'Hide categories without activity'
-                                    : 'Show all categories'}
-                            </Button>
-                        )}
+                                        setShowAll(!showAll);
+                                    }}
+                                >
+                                    {showAll ? <ChevronUp /> : <ChevronDown />}
+                                    {showAll
+                                        ? 'Hide categories without activity'
+                                        : 'Show all categories'}
+                                </Button>
+                            )}
                     </Card>
 
                     <div
@@ -264,7 +276,7 @@ export default function Budgets({
                             budgets={budgets}
                             classifications={classifications}
                             groupOptions={group_options}
-                            onClear={() => setSelectedId(null)}
+                            onClear={() => setSelectedCategoryId(null)}
                         />
                     </div>
                 </div>
@@ -289,9 +301,9 @@ export default function Budgets({
                         onClose={(removed) => {
                             if (
                                 removed &&
-                                selectedId === removing.category.id
+                                selectedCategoryId === removing.category.id
                             ) {
-                                setSelectedId(null);
+                                setSelectedCategoryId(null);
                             }
 
                             setRemoving(null);
