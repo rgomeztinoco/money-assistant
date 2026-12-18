@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Actions\Budgets\ReadBudgets;
 use App\Actions\Reporting\ReportingPeriod;
+use App\BudgetGroup;
 use App\Currency;
 use App\CurrencyAmount;
 use App\Http\Requests\IndexBudgetsRequest;
@@ -30,9 +31,6 @@ class BudgetController extends Controller
             $filters['anchor'] = $month.'-01';
         }
         $period = ReportingPeriod::fromFilters($filters);
-        if ($period->dateFrom->diffInDays($period->dateTo) > 3660) {
-            throw ValidationException::withMessages(['date_to' => 'Select a range of ten years or less.']);
-        }
 
         return Inertia::render('budgets/index', $readBudgets->handle(
             $request->user(),
@@ -45,7 +43,7 @@ class BudgetController extends Controller
     {
         $owned = Category::query()->whereBelongsTo($request->user(), 'owner')->findOrFail($category);
         $data = $request->validate([
-            'group' => ['present', 'nullable', Rule::in(['needs', 'wants', 'savings', 'unclassified'])],
+            'group' => ['present', 'nullable', Rule::enum(BudgetGroup::class)],
         ]);
         $owned->budget_group = $data['group'];
         $owned->saveQuietly();

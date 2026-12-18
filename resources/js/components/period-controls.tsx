@@ -117,6 +117,9 @@ export function PeriodControls({
         from: parseISO(period.date_from),
         to: parseISO(period.date_to),
     });
+    const anniversary = range?.from && new Date(range.from);
+    anniversary?.setFullYear(anniversary.getFullYear() + 1);
+    const tooLong = !!(anniversary && range?.to && range.to >= anniversary);
     const navigationUnit = period.unit === 'custom' ? 'month' : period.unit;
     const periodLabel = formatReportingPeriod(period);
 
@@ -142,7 +145,7 @@ export function PeriodControls({
     }
 
     function applyRange() {
-        if (range?.from === undefined || range.to === undefined) {
+        if (tooLong || range?.from === undefined || range.to === undefined) {
             return;
         }
 
@@ -247,6 +250,14 @@ export function PeriodControls({
                         defaultMonth={range?.from}
                         numberOfMonths={2}
                     />
+                    {tooLong && (
+                        <p
+                            role="alert"
+                            className="px-2 text-sm text-destructive"
+                        >
+                            Select a range of one year or less.
+                        </p>
+                    )}
                     <div className="flex items-center justify-between gap-3 border-t px-2 pt-2">
                         <Button asChild variant="ghost" size="sm">
                             <Link
@@ -263,7 +274,8 @@ export function PeriodControls({
                             size="sm"
                             disabled={
                                 range?.from === undefined ||
-                                range.to === undefined
+                                range.to === undefined ||
+                                tooLong
                             }
                             onClick={applyRange}
                         >

@@ -1,5 +1,5 @@
 import { Head, Link } from '@inertiajs/react';
-import { ListFilter, Plus, Wallet } from 'lucide-react';
+import { ChevronDown, ChevronUp, ListFilter, Plus, Wallet } from 'lucide-react';
 import { useRef, useState } from 'react';
 import type { CategoryPickerOption } from '@/components/category-picker';
 import { CurrencyFilter } from '@/components/currency-filter';
@@ -21,8 +21,11 @@ import { index as categoriesIndex } from '@/routes/categories';
 import type { Currency, ReportingPeriod } from '@/types';
 import { BudgetDetails } from './budget-details';
 import { BudgetEditor, RemoveBudgetDialog } from './budget-editor';
-import type { Classification, BudgetGroup } from './budget-planning';
-import type { StartingCategory } from './budget-table';
+import type {
+    Classification,
+    BudgetGroup,
+    GroupOption,
+} from './budget-planning';
 import { BudgetTable } from './budget-table';
 
 export type BudgetAmounts = {
@@ -30,6 +33,10 @@ export type BudgetAmounts = {
     actual_minor: string;
     remaining_minor: string | null;
     daily: { date: string; actual_minor: string | null; pace_minor: string }[];
+};
+
+export type CategoryReport = BudgetAmounts & {
+    category: { id: number; path: string };
     history: {
         period: ReportingPeriod;
         limit_minor: string | null;
@@ -37,7 +44,7 @@ export type BudgetAmounts = {
     }[];
 };
 
-export type Budget = BudgetAmounts & {
+export type Budget = CategoryReport & {
     id: number;
     limit_minor: string;
     remaining_minor: string;
@@ -62,7 +69,8 @@ type BudgetsProps = {
     period: ReportingPeriod;
     today: string;
     summary: BudgetAmounts;
-    starting_categories: StartingCategory[];
+    unbudgeted: CategoryReport[];
+    group_options: GroupOption[];
     budgets: Budget[];
     category_options: CategoryPickerOption[];
 };
@@ -76,7 +84,8 @@ export default function Budgets({
     summary,
     budgets,
     category_options,
-    starting_categories,
+    unbudgeted,
+    group_options,
 }: BudgetsProps) {
     const [editing, setEditing] = useState<{
         budget: Budget | null;
@@ -84,6 +93,7 @@ export default function Budgets({
     } | null>(null);
     const [removing, setRemoving] = useState<Budget | null>(null);
     const [selectedId, setSelectedId] = useState<number | null>(null);
+    const [showAll, setShowAll] = useState(false);
     const [overOnly, setOverOnly] = useState(false);
     const details = useRef<HTMLDivElement>(null);
     const periodLabel = formatReportingPeriod(period);
@@ -95,8 +105,12 @@ export default function Budgets({
     );
     const filtered = overOnly && over.length > 0;
     const visible = filtered ? over : budgets;
-    const showDetails = budgets.length > 0 || starting_categories.length > 0;
-    const selected = visible.find((budget) => budget.id === selectedId);
+    const active = unbudgeted.filter((row) => row.daily.length > 0);
+    const withoutLimits = filtered ? [] : showAll ? unbudgeted : active;
+    const showDetails = visible.length > 0 || withoutLimits.length > 0;
+    const selected = [...visible, ...withoutLimits].find(
+        (row) => row.category.id === selectedId,
+    );
 
     function selectBudget(id: number) {
         setSelectedId(id === selectedId ? null : id);
@@ -176,7 +190,7 @@ export default function Budgets({
                         {showDetails ? (
                             <BudgetTable
                                 budgets={visible}
-                                startingCategories={starting_categories}
+                                unbudgeted={withoutLimits}
                                 currency={currency}
                                 selectedId={selectedId}
                                 onSelect={selectBudget}
@@ -211,6 +225,29 @@ export default function Budgets({
                                 </EmptyHeader>
                             </Empty>
                         )}
+                        {!filtered && active.length < unbudgeted.length && (
+                            <Button
+                                variant="ghost"
+                                size="sm"
+                                className="shrink-0 rounded-none border-t"
+                                aria-expanded={showAll}
+                                onClick={() => {
+                                    if (
+                                        showAll &&
+                                        selected?.daily.length === 0
+                                    ) {
+                                        setSelectedId(null);
+                                    }
+
+                                    setShowAll(!showAll);
+                                }}
+                            >
+                                {showAll ? <ChevronUp /> : <ChevronDown />}
+                                {showAll
+                                    ? 'Hide categories without activity'
+                                    : 'Show all categories'}
+                            </Button>
+                        )}
                     </Card>
 
                     <div
@@ -226,6 +263,7 @@ export default function Budgets({
                             today={today}
                             budgets={budgets}
                             classifications={classifications}
+                            groupOptions={group_options}
                             onClear={() => setSelectedId(null)}
                         />
                     </div>
@@ -248,7 +286,16 @@ export default function Budgets({
                         month={month}
                         months={months}
                         currency={currency}
-                        onClose={() => setRemoving(null)}
+                        onClose={(removed) => {
+                            if (
+                                removed &&
+                                selectedId === removing.category.id
+                            ) {
+                                setSelectedId(null);
+                            }
+
+                            setRemoving(null);
+                        }}
                     />
                 )}
             </main>

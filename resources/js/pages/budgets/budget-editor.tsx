@@ -199,7 +199,7 @@ export function RemoveBudgetDialog({
     month: string;
     months: string[];
     currency: Currency;
-    onClose: () => void;
+    onClose: (removed?: boolean) => void;
 }) {
     const [month, setMonth] = useState(initialMonth(budget, defaultMonth));
 
@@ -215,7 +215,7 @@ export function RemoveBudgetDialog({
                 </AlertDialogHeader>
                 <Form
                     {...destroy.form(budget.monthly[month].id)}
-                    onSuccess={onClose}
+                    onSuccess={() => onClose(true)}
                     options={{ preserveScroll: true }}
                 >
                     {({ processing, errors }) => (

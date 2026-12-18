@@ -20,13 +20,7 @@ import { formatMinorUnits } from '@/lib/format-minor-units';
 import { cn } from '@/lib/utils';
 import type { Currency } from '@/types';
 import { BudgetProgress } from './budget-details';
-import type { Budget } from './index';
-
-export type StartingCategory = {
-    id: number;
-    path: string;
-    actual_minor: string;
-};
+import type { Budget, CategoryReport } from './index';
 
 function BudgetRow({
     budget,
@@ -133,7 +127,7 @@ function BudgetRow({
 
 export function BudgetTable({
     budgets,
-    startingCategories,
+    unbudgeted,
     currency,
     selectedId,
     onSelect,
@@ -142,7 +136,7 @@ export function BudgetTable({
     onAdd,
 }: {
     budgets: Budget[];
-    startingCategories: StartingCategory[];
+    unbudgeted: CategoryReport[];
     currency: Currency;
     selectedId: number | null;
     onSelect: (id: number) => void;
@@ -200,24 +194,63 @@ export function BudgetTable({
                                 budget.category.parent_budget_id !== null &&
                                 visibleIds.has(budget.category.parent_budget_id)
                             }
-                            selected={budget.id === selectedId}
-                            onSelect={() => onSelect(budget.id)}
+                            selected={budget.category.id === selectedId}
+                            onSelect={() => onSelect(budget.category.id)}
                             onEdit={() => onEdit(budget)}
                             onRemove={() => onRemove(budget)}
                         />
                     ))}
-                    {startingCategories.map((category) => (
-                        <TableRow key={category.id}>
-                            <TableCell className="pl-4 font-medium wrap-anywhere whitespace-normal">
-                                {category.path}
+                    {!starting && unbudgeted.length > 0 && (
+                        <TableRow>
+                            <TableCell
+                                colSpan={5}
+                                className="bg-muted/50 pl-4 type-meta"
+                            >
+                                Without a limit
                             </TableCell>
-                            <TableCell className="text-right wrap-anywhere whitespace-normal tabular-nums">
-                                {formatMinorUnits(
-                                    category.actual_minor,
-                                    currency,
+                        </TableRow>
+                    )}
+                    {unbudgeted.map(({ category, actual_minor }) => (
+                        <TableRow
+                            key={category.id}
+                            data-state={
+                                selectedId === category.id
+                                    ? 'selected'
+                                    : undefined
+                            }
+                        >
+                            <TableCell className="pl-4 font-medium wrap-anywhere whitespace-normal">
+                                <button
+                                    type="button"
+                                    className="cursor-pointer text-left underline-offset-4 hover:underline"
+                                    aria-label={`Show budget for ${category.path}`}
+                                    aria-pressed={selectedId === category.id}
+                                    onClick={() => onSelect(category.id)}
+                                >
+                                    {category.path}
+                                </button>
+                                {!starting && (
+                                    <div className="type-meta tabular-nums sm:hidden">
+                                        {formatMinorUnits(
+                                            actual_minor,
+                                            currency,
+                                        )}{' '}
+                                        spent
+                                    </div>
                                 )}
                             </TableCell>
-                            <TableCell className="pr-4 text-right">
+                            <TableCell
+                                className={cn(
+                                    'text-right wrap-anywhere whitespace-normal tabular-nums',
+                                    !starting && 'hidden sm:table-cell',
+                                )}
+                            >
+                                {formatMinorUnits(actual_minor, currency)}
+                            </TableCell>
+                            <TableCell
+                                colSpan={starting ? 1 : 3}
+                                className="pr-4 text-right"
+                            >
                                 <Button
                                     variant="outline"
                                     size="sm"

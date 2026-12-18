@@ -6,6 +6,7 @@ use App\Actions\Categorization\ReadCategoryTaxonomy;
 use App\Actions\Reporting\EquivalentPeriods;
 use App\Actions\Reporting\NetSpendingAllocation;
 use App\Actions\Reporting\ReportingPeriod;
+use App\BudgetGroup;
 use App\Currency;
 use App\ExactInteger;
 use App\Models\Budget;
@@ -22,10 +23,9 @@ final class ReadBudgets
         private ReadCategoryTaxonomy $taxonomy,
     ) {}
 
-    /** @return array<string, mixed> */
     public function handle(User $owner, Currency $currency, ReportingPeriod $period): array
     {
-        $today = ReportingPeriod::today();
+        $today = CarbonImmutable::parse(now(config('app.reporting_timezone'))->toDateString(), config('app.timezone'));
         $periods = EquivalentPeriods::forPeriod($period, 12);
         $start = $periods->all()[$periods->comparisonCount()][0]->max(CarbonImmutable::parse('0001-01-01'));
         $categories = Category::query()
@@ -43,7 +43,6 @@ final class ReadBudgets
         $active = [];
         $months = [];
         $monthly = [];
-        $monthlyRoots = [];
         $index = 0;
         for ($date = $start->startOfMonth(); $date <= $period->dateTo; $date = $date->addMonth()) {
             $month = $date->format('Y-m');
@@ -62,9 +61,8 @@ final class ReadBudgets
             }
             foreach ($active as $id => $budget) {
                 $series[$id]->plan($month, $budget->limit_minor);
-                if (! isset($active[$categories[$id]->parent_id])) {
+                if ($inPeriod && ! isset($active[$categories[$id]->parent_id])) {
                     $summary->plan($month, $budget->limit_minor);
-                    $monthlyRoots[$month][$id] = true;
                 }
 
                 if ($inPeriod) {
@@ -78,37 +76,36 @@ final class ReadBudgets
             }
         }
 
-        $included = [];
-        foreach ($periods->all() as $periodIndex => [$from, $to]) {
-            for ($cursor = $from->startOfMonth(); $cursor <= $to; $cursor = $cursor->addMonth()) {
-                foreach ($monthlyRoots[$cursor->format('Y-m')] ?? [] as $id => $_) {
-                    $included[$periodIndex][$id] = true;
+        $activeOptions = $this->taxonomy->activeOptions($owner);
+        $summaryCategoryIds = [];
+        if ($monthly === []) {
+            foreach ($activeOptions as $option) {
+                if ($option['parent_id'] === null) {
+                    $summaryCategoryIds[$option['id']] = true;
                 }
             }
-            foreach (array_keys($included[$periodIndex] ?? []) as $id) {
-                if (isset($included[$periodIndex][$categories[$id]->parent_id])) {
-                    unset($included[$periodIndex][$id]);
+        } else {
+            foreach (array_keys($monthly) as $id) {
+                if (! isset($monthly[$categories[$id]->parent_id])) {
+                    $summaryCategoryIds[$id] = true;
                 }
             }
         }
 
-        $activeOptions = $this->taxonomy->activeOptions($owner);
-        $topLevel = array_column(array_filter($activeOptions, fn ($option) => $option['parent_id'] === null), 'id', 'id');
         foreach ($this->spending($owner, $currency, $start, $period->dateTo->min($today), $categories) as [$day, $id, $amount]) {
             $date = $day->toDateString();
             $series[$id]->spend($date, $amount);
-            $counted = $included[$periods->indexOf($day)] ?? $topLevel;
-            if (isset($counted[$id])) {
+            if ($day >= $period->dateFrom && isset($summaryCategoryIds[$id])) {
                 $summary->spend($date, $amount);
             }
         }
 
         $groups = $categories->map(fn (Category $category) => $category->budget_group
             ?? $categories[$category->parent_id]->budget_group
-            ?? 'unclassified');
+            ?? BudgetGroup::Unclassified->value);
         $classifications = [];
         $options = [];
-        $startingCategories = [];
+        $unbudgeted = [];
         foreach ($activeOptions as $option) {
             $id = $option['id'];
             $classifications[] = [
@@ -120,12 +117,11 @@ final class ReadBudgets
             ];
             if (! isset($monthly[$id])) {
                 $options[] = $option;
-            }
-            if ($monthly === []) {
-                $spent = $series[$id]->spent($period->dateFrom, $period->dateTo);
-                if ($spent->value() !== '0') {
-                    $startingCategories[] = ['id' => $id, 'path' => $option['path'], 'actual_minor' => $spent->value()];
-                }
+                $unbudgeted[] = [
+                    'category' => ['id' => $id, 'path' => $option['path']],
+                    ...$series[$id]->report($period, $today),
+                    'history' => $series[$id]->history($period, $periods),
+                ];
             }
         }
 
@@ -144,28 +140,26 @@ final class ReadBudgets
                     'group' => $groups[$id],
                     'archived' => $category->archived_at !== null,
                 ],
-                ...$series[$id]->report($period, $periods, $today),
+                ...$series[$id]->report($period, $today),
+                'history' => $series[$id]->history($period, $periods),
             ];
         }
 
         return [
+            'group_options' => array_map(fn (BudgetGroup $group) => ['value' => $group->value, 'label' => $group->name], BudgetGroup::cases()),
             'classifications' => $classifications,
             'months' => $months,
             'currency' => $currency->value,
             'period' => $period->data(),
             'currency_filter' => $currency->value,
             'today' => $today->toDateString(),
-            'summary' => $summary->report($period, $periods, $today),
+            'summary' => $summary->report($period, $today),
             'budgets' => collect($rows)->sortBy('category.path', SORT_NATURAL | SORT_FLAG_CASE)->values()->all(),
             'category_options' => $options,
-            'starting_categories' => $startingCategories,
+            'unbudgeted' => $unbudgeted,
         ];
     }
 
-    /**
-     * @param  Collection<int, Category>  $categories
-     * @return \Generator<int, array{CarbonImmutable, int, ExactInteger}>
-     */
     private function spending(
         User $owner,
         Currency $currency,

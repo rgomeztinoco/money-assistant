@@ -12,17 +12,12 @@ final readonly class ReportingPeriod
         public CarbonImmutable $dateTo,
     ) {}
 
-    public static function today(): CarbonImmutable
-    {
-        return CarbonImmutable::parse(now(config('app.reporting_timezone'))->toDateString(), config('app.timezone'));
-    }
-
     /**
      * @param  array{period?: string, anchor?: string, preset?: string, date_from?: string, date_to?: string}  $filters
      */
     public static function fromFilters(array $filters): self
     {
-        $today = self::today();
+        $today = CarbonImmutable::parse(now(config('app.reporting_timezone'))->toDateString(), config('app.timezone'));
         $periodUnit = $filters['period'] ?? null;
         $anchor = CarbonImmutable::parse($filters['anchor'] ?? $today, config('app.timezone'));
         $preset = $filters['preset'] ?? null;

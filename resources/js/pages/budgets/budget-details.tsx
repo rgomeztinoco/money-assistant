@@ -7,14 +7,14 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { formatReportingPeriod } from '@/lib/date-presentation';
 import { formatMinorUnits } from '@/lib/format-minor-units';
 import { reportingQuery, reportingSelection } from '@/lib/reporting-query';
-import { cn } from '@/lib/utils';
 import { index as breakdownIndex } from '@/routes/breakdown';
 import type { Currency, ReportingPeriod } from '@/types';
 import { BudgetHistory } from './budget-history';
 import { BudgetOverview } from './budget-overview';
 import { BudgetPlanning } from './budget-planning';
-import type { Classification } from './budget-planning';
-import type { Budget, BudgetAmounts } from './index';
+import type { Classification, GroupOption } from './budget-planning';
+import { currencyColors } from './currency-colors';
+import type { Budget, BudgetAmounts, CategoryReport } from './index';
 
 export function BudgetProgress({
     amounts,
@@ -49,11 +49,13 @@ export function BudgetProgress({
         >
             <Progress.Track className="h-1.5 overflow-hidden rounded-full bg-muted">
                 <Progress.Indicator
-                    className={cn(
-                        'rounded-full',
-                        currency === 'PEN' ? 'bg-chart-1' : 'bg-chart-2',
-                        spent > limit && 'bg-destructive',
-                    )}
+                    className="rounded-full"
+                    style={{
+                        backgroundColor:
+                            spent > limit
+                                ? 'var(--destructive)'
+                                : currencyColors[currency],
+                    }}
                 />
             </Progress.Track>
         </Progress.Root>
@@ -69,8 +71,10 @@ export function BudgetDetails({
     onClear,
     budgets,
     classifications,
+    groupOptions,
 }: {
-    selected: Budget | undefined;
+    selected: CategoryReport | undefined;
+    groupOptions: GroupOption[];
     summary: BudgetAmounts;
     currency: Currency;
     period: ReportingPeriod;
@@ -98,7 +102,9 @@ export function BudgetDetails({
                 <div className="shrink-0 border-b p-4">
                     <TabsList className="w-full" aria-label="Budget details">
                         <TabsTrigger value="overview">Overview</TabsTrigger>
-                        <TabsTrigger value="history">History</TabsTrigger>
+                        {selected && (
+                            <TabsTrigger value="history">History</TabsTrigger>
+                        )}
                         <TabsTrigger value="planning">Planning</TabsTrigger>
                     </TabsList>
                 </div>
@@ -151,23 +157,26 @@ export function BudgetDetails({
                         </Button>
                     )}
                 </TabsContent>
-                <TabsContent
-                    value="history"
-                    className="hidden:hidden flex min-h-0 min-w-0 flex-col overflow-auto p-4 sm:px-5"
-                >
-                    <BudgetHistory
-                        amounts={amounts}
-                        period={period}
-                        currency={currency}
-                    />
-                </TabsContent>
+                {selected && (
+                    <TabsContent
+                        value="history"
+                        className="hidden:hidden flex min-h-0 min-w-0 flex-col overflow-auto p-4 sm:px-5"
+                    >
+                        <BudgetHistory
+                            amounts={selected}
+                            period={period}
+                            currency={currency}
+                        />
+                    </TabsContent>
+                )}
                 <TabsContent
                     value="planning"
                     className="min-h-0 overflow-y-auto p-4 sm:px-5"
                 >
                     <BudgetPlanning
                         budgets={budgets}
-                        selected={selected}
+                        selectedId={selected?.category.id}
+                        options={groupOptions}
                         classifications={classifications}
                         currency={currency}
                     />

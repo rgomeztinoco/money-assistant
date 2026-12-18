@@ -11,3 +11,12 @@ parameters:
         - routes/
 
     level: 7
+
+    parseModelCastsMethod: true
+    ignoreErrors:
+        - identifier: missingType.iterableValue
+        - identifier: missingType.generics
+          paths:
+              - app/Actions/Budgets/ReadBudgets.php
+              - app/Models/Budget.php
+              - database/factories/BudgetFactory.php

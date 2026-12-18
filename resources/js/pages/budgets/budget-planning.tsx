@@ -8,13 +8,14 @@ import { classify } from '@/routes/budgets';
 import type { Currency } from '@/types';
 import type { Budget } from './index';
 
-const groups = {
-    needs: { label: 'Needs', color: 'var(--chart-2)' },
-    wants: { label: 'Wants', color: 'var(--chart-1)' },
-    savings: { label: 'Savings', color: 'var(--chart-4)' },
-    unclassified: { label: 'Unclassified', color: 'var(--muted-foreground)' },
+const groupColors = {
+    needs: 'var(--chart-2)',
+    wants: 'var(--chart-1)',
+    savings: 'var(--chart-4)',
+    unclassified: 'var(--muted-foreground)',
 };
-export type BudgetGroup = keyof typeof groups;
+export type BudgetGroup = keyof typeof groupColors;
+export type GroupOption = { value: BudgetGroup; label: string };
 export type Classification = {
     id: number;
     path: string;
@@ -94,28 +95,38 @@ function allocations(budgets: Budget[], selected?: Budget) {
 
 export function BudgetPlanning({
     budgets,
-    selected,
+    selectedId,
+    options,
     classifications,
     currency,
 }: {
     budgets: Budget[];
-    selected?: Budget;
+    selectedId?: number;
+    options: GroupOption[];
     classifications: Classification[];
     currency: Currency;
 }) {
     const [saving, setSaving] = useState(false);
-    const { tiles, scaled } = allocations(budgets, selected);
-    const options = Object.entries(groups).map(([value, { label }]) => ({
-        value,
-        label,
-    }));
-    const displayed = selected
-        ? classifications.filter(
-              (c) =>
-                  c.id === selected.category.id ||
-                  c.parent_id === selected.category.id,
-          )
-        : classifications;
+    const selected = budgets.find((row) => row.category.id === selectedId);
+    const groups = Object.fromEntries(
+        options.map(({ value, label }) => [
+            value,
+            { label, color: groupColors[value] },
+        ]),
+    );
+    const displayed =
+        selectedId !== undefined
+            ? classifications.filter(
+                  (c) => c.id === selectedId || c.parent_id === selectedId,
+              )
+            : classifications;
+    const displayedIds = new Set(displayed.map((category) => category.id));
+    const { tiles, scaled } = allocations(
+        selectedId !== undefined && !selected
+            ? budgets.filter((row) => displayedIds.has(row.category.id))
+            : budgets,
+        selected,
+    );
     const ids = new Set(budgets.map((row) => row.category.id));
     const ordered = displayed.toSorted(
         (a, b) => Number(ids.has(b.id)) - Number(ids.has(a.id)),
@@ -210,7 +221,7 @@ export function BudgetPlanning({
                         />
                     </ChartContainer>
                     <dl className="grid grid-cols-2 gap-x-4 gap-y-2 type-row tabular-nums">
-                        {(Object.keys(groups) as BudgetGroup[]).map((group) => {
+                        {options.map(({ value: group }) => {
                             const amount = tiles.reduce(
                                 (total, item) =>
                                     item.group === group
@@ -272,7 +283,7 @@ export function BudgetPlanning({
                             value={
                                 category.override ??
                                 (category.parent_id === null
-                                    ? 'unclassified'
+                                    ? category.group
                                     : '')
                             }
                             options={
@@ -288,7 +299,7 @@ export function BudgetPlanning({
                                                           (c) =>
                                                               c.id ===
                                                               category.parent_id,
-                                                      )?.group ?? 'unclassified'
+                                                      )?.group ?? category.group
                                                   ].label,
                                           },
                                           ...options,

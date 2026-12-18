@@ -9,10 +9,8 @@ use Carbon\CarbonImmutable;
 
 final class BudgetSeries
 {
-    /** @var array<string, list<ExactInteger>> */
     private array $limits = [];
 
-    /** @var array<string, ExactInteger> */
     private array $spending = [];
 
     public function plan(string $month, int $amount): void
@@ -25,14 +23,14 @@ final class BudgetSeries
         $this->spending[$date] = ($this->spending[$date] ?? ExactInteger::from(0))->add($amount);
     }
 
-    public function spent(CarbonImmutable $from, CarbonImmutable $to): ExactInteger
+    private function spent(CarbonImmutable $from, CarbonImmutable $to): ?ExactInteger
     {
         $start = $from->toDateString();
         $end = $to->toDateString();
-        $total = ExactInteger::from(0);
+        $total = null;
         foreach ($this->spending as $date => $amount) {
             if ($date >= $start && $date <= $end) {
-                $total = $total->add($amount);
+                $total = ($total ?? ExactInteger::from(0))->add($amount);
             }
         }
 
@@ -69,8 +67,7 @@ final class BudgetSeries
         return $total;
     }
 
-    /** @return array<string, mixed> */
-    public function report(ReportingPeriod $period, EquivalentPeriods $periods, CarbonImmutable $today): array
+    public function history(ReportingPeriod $period, EquivalentPeriods $periods): array
     {
         $history = [];
         foreach (array_reverse($periods->comparisons()) as [$from, $to]) {
@@ -81,11 +78,20 @@ final class BudgetSeries
             $history[] = [
                 'period' => ['unit' => $period->unit, 'anchor' => $from->toDateString(), 'date_from' => $from->toDateString(), 'date_to' => $to->toDateString()],
                 'limit_minor' => $limit?->value(),
-                'actual_minor' => $this->spent($from, $to)->value(),
+                'actual_minor' => $this->spent($from, $to)?->value() ?? '0',
             ];
         }
 
+        return $history;
+    }
+
+    public function report(ReportingPeriod $period, CarbonImmutable $today): array
+    {
         $limit = $this->limit($period->dateFrom, $period->dateTo);
+        if ($limit === null && $this->spent($period->dateFrom, $period->dateTo) === null) {
+            return ['limit_minor' => null, 'actual_minor' => '0', 'remaining_minor' => null, 'daily' => []];
+        }
+
         $spent = $pace = $zero = ExactInteger::from(0);
         $daily = [];
         for ($from = $period->dateFrom; $from <= $period->dateTo; $from = $from->startOfMonth()->addMonth()) {
@@ -108,7 +114,6 @@ final class BudgetSeries
             'actual_minor' => $spent->value(),
             'remaining_minor' => $limit?->subtract($spent)->value(),
             'daily' => $daily,
-            'history' => $history,
         ];
     }
 }

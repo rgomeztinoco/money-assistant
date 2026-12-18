@@ -2,7 +2,6 @@
 
 namespace Database\Seeders;
 
-use App\Actions\Reporting\ReportingPeriod;
 use App\Currency;
 use App\Models\Budget;
 use App\Models\User;
@@ -22,7 +21,7 @@ class BudgetSeeder extends Seeder
             Budget::query()->firstOrCreate([
                 'user_id' => $owner->id,
                 'category_id' => $category->id,
-                'month' => ReportingPeriod::today()->format('Y-m'),
+                'month' => now(config('app.reporting_timezone'))->format('Y-m'),
                 'currency' => Currency::Pen,
             ], ['limit_minor' => $category->parent_id === null ? 50000 : 20000]);
         }

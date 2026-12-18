@@ -22,6 +22,7 @@ import { formatMinorUnits } from '@/lib/format-minor-units';
 import { cn } from '@/lib/utils';
 import type { Currency, ReportingPeriod } from '@/types';
 import { BudgetProgress } from './budget-details';
+import { currencyColors } from './currency-colors';
 import type { BudgetAmounts } from './index';
 
 const axisNumber = new Intl.NumberFormat('en', {
@@ -98,7 +99,7 @@ export function BudgetOverview({
     const config = {
         actual: {
             label: 'Actual',
-            color: currency === 'PEN' ? 'var(--chart-1)' : 'var(--chart-2)',
+            color: currencyColors[currency],
         },
         forecast: { label: 'Forecast', color: 'var(--chart-3)' },
         pace: { label: 'Ideal pace', color: 'var(--muted-foreground)' },
@@ -149,9 +150,12 @@ export function BudgetOverview({
                                   ? 'Zero limit'
                                   : `${roundedRatio(spent * 100n, limit)}% used`}
                         </span>
-                        <span>
-                            {daysLeft} {daysLeft === 1 ? 'day' : 'days'} left
-                        </span>
+                        {days > 0 && (
+                            <span>
+                                {daysLeft} {daysLeft === 1 ? 'day' : 'days'}{' '}
+                                left
+                            </span>
+                        )}
                     </div>
                 </div>
                 {limit !== null && (

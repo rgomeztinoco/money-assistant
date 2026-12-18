@@ -7,7 +7,8 @@ import {
 } from '@/lib/date-presentation';
 import { formatMinorUnits } from '@/lib/format-minor-units';
 import type { Currency, ReportingPeriod } from '@/types';
-import type { BudgetAmounts } from './index';
+import { currencyColors } from './currency-colors';
+import type { CategoryReport } from './index';
 
 function historyLabel(period: ReportingPeriod) {
     if (period.unit === 'month') {
@@ -26,7 +27,7 @@ export function BudgetHistory({
     currency,
     period,
 }: {
-    amounts: BudgetAmounts;
+    amounts: CategoryReport;
     currency: Currency;
     period: ReportingPeriod;
 }) {
@@ -47,7 +48,7 @@ export function BudgetHistory({
         budget: { label: 'Budget', color: 'var(--muted-foreground)' },
         actual: {
             label: 'Actual',
-            color: currency === 'PEN' ? 'var(--chart-1)' : 'var(--chart-2)',
+            color: currencyColors[currency],
         },
     };
 
