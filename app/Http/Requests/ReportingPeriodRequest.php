@@ -3,25 +3,17 @@
 namespace App\Http\Requests;
 
 use App\Currency;
-use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\Validator;
 
-class IndexHomeRequest extends FormRequest
+class ReportingPeriodRequest extends FormRequest
 {
-    /**
-     * Determine if the user is authorized to make this request.
-     */
     public function authorize(): bool
     {
         return $this->user() !== null;
     }
 
-    /**
-     * Get the validation rules that apply to the request.
-     *
-     * @return array<string, ValidationRule|array<mixed>|string>
-     */
     public function rules(): array
     {
         return [
@@ -32,5 +24,18 @@ class IndexHomeRequest extends FormRequest
             'date_from' => [Rule::requiredIf($this->input('preset') === 'custom' || $this->input('period') === 'custom'), 'nullable', 'date_format:Y-m-d'],
             'date_to' => [Rule::requiredIf($this->input('preset') === 'custom' || $this->input('period') === 'custom'), 'nullable', 'date_format:Y-m-d', 'after_or_equal:date_from'],
         ];
+    }
+
+    public function after(): array
+    {
+        return [function (Validator $validator): void {
+            if ($validator->errors()->hasAny(['date_from', 'date_to']) || ! $this->filled(['date_from', 'date_to'])) {
+                return;
+            }
+
+            if ($this->date('date_to')->gte($this->date('date_from')->addYearWithOverflow())) {
+                $validator->errors()->add('date_to', 'Select a range of one year or less.');
+            }
+        }];
     }
 }
