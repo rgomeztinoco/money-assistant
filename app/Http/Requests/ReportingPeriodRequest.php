@@ -3,6 +3,7 @@
 namespace App\Http\Requests;
 
 use App\Currency;
+use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Validator;
@@ -28,14 +29,18 @@ class ReportingPeriodRequest extends FormRequest
 
     public function after(): array
     {
-        return [function (Validator $validator): void {
-            if ($validator->errors()->hasAny(['date_from', 'date_to']) || ! $this->filled(['date_from', 'date_to'])) {
-                return;
-            }
+        return [self::checkRange(...)];
+    }
 
-            if ($this->date('date_to')->gte($this->date('date_from')->addYearWithOverflow())) {
-                $validator->errors()->add('date_to', 'Select a range of one year or less.');
-            }
-        }];
+    public static function checkRange(Validator $validator): void
+    {
+        $data = $validator->getData();
+        if ($validator->errors()->hasAny(['date_from', 'date_to']) || ! isset($data['date_from'], $data['date_to'])) {
+            return;
+        }
+
+        if (CarbonImmutable::parse($data['date_to'])->gte(CarbonImmutable::parse($data['date_from'])->addYearWithOverflow())) {
+            $validator->errors()->add('date_to', 'Select a range of one year or less.');
+        }
     }
 }

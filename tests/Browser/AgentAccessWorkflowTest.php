@@ -29,6 +29,8 @@ test('the owner confirms once to create copy rotate and revoke agent tokens', fu
     $page->assertPathIs('/user/confirm-password')
         ->type('#password', 'password')->click('[data-test="confirm-password-button"]')
         ->assertPathIs('/settings/agent-access')
+        ->assertSee('manage budgets')
+        ->screenshot(filename: 'agent-access-budgets')
         ->type('#token-name', 'Codex laptop')->click('Create token')
         ->assertSee('Copy your token now')->assertSee('MONEY_ASSISTANT_TOKEN')
         ->screenshot(filename: 'agent-access-issued');

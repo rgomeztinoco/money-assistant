@@ -118,7 +118,7 @@ final class ReadBudgets
             if (! isset($categorySchedules[$id])) {
                 $options[] = $option;
                 $unbudgeted[] = [
-                    'category' => ['id' => $id, 'path' => $option['path']],
+                    'category' => ['id' => $id, 'path' => $option['path'], 'group' => $groups[$id], 'override' => $categories[$id]->budget_group],
                     ...$series[$id]->report($period, $today),
                     'history' => $series[$id]->history($period, $periods),
                 ];
@@ -138,6 +138,7 @@ final class ReadBudgets
                     'parent_budget_id' => isset($categorySchedules[$parent?->id]) ? reset($categorySchedules[$parent->id])['id'] : null,
                     'path' => $parent === null ? $category->name : $parent->name.' > '.$category->name,
                     'group' => $groups[$id],
+                    'override' => $category->budget_group,
                     'archived' => $category->archived_at !== null,
                 ],
                 ...$series[$id]->report($period, $today),
