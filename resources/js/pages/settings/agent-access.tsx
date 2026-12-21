@@ -181,7 +181,7 @@ export default function AgentAccess({ tokens, endpoint }: Props) {
                 );
             }
         } catch {
-            // The form displays validation and HTTP errors; failed mutations are never retried.
+            return;
         }
     };
 
@@ -192,7 +192,7 @@ export default function AgentAccess({ tokens, endpoint }: Props) {
                 <Heading
                     variant="small"
                     title="Agent access"
-                    description="Let your agents read financial data and record or classify Transactions and Categories. Each token can use every available tool and stays active until you revoke it."
+                    description="Agents can read financial data, manage budgets, create categories, and record or classify transactions. Each token can use every available tool and stays active until you revoke it."
                 />
                 <form
                     className="flex flex-col gap-3"
@@ -206,7 +206,7 @@ export default function AgentAccess({ tokens, endpoint }: Props) {
                                 { onSuccess: showToken, ...errorOptions },
                             );
                         } catch {
-                            // Validation errors are rendered below the input.
+                            return;
                         }
                     }}
                 >

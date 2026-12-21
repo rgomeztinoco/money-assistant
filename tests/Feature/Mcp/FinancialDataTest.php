@@ -3,6 +3,7 @@
 use App\Actions\Categorization\SaveMerchantRule;
 use App\Actions\Ledger\UpdateTransaction;
 use App\CategoryAssignmentProvenance;
+use App\Models\Budget;
 use App\Models\Category;
 use App\Models\Debt;
 use App\Models\DebtEntry;
@@ -172,9 +173,9 @@ test('tools advertise financial schemas and mutation annotations and support leg
     $owner = User::factory()->create();
     $token = $owner->createToken('reader', ['financial-data:read'])->plainTextToken;
     $tools = financialMcp($token, 'tools/list')->assertOk()->json('result.tools');
-    expect(array_column($tools, 'name'))->toBe(['list_transactions', 'get_transaction', 'list_categories', 'list_debts', 'get_debt', 'get_yearly_payment_plan', 'create_transaction', 'create_category', 'assign_transaction_category', 'set_transaction_category_split', 'change_transaction_kind']);
+    expect(array_column($tools, 'name'))->toBe(['list_transactions', 'get_transaction', 'list_categories', 'list_debts', 'get_debt', 'get_yearly_payment_plan', 'get_budgets', 'create_transaction', 'create_category', 'assign_transaction_category', 'set_transaction_category_split', 'change_transaction_kind', 'set_budget', 'remove_budget', 'set_category_budget_group']);
     foreach ($tools as $tool) {
-        $readOnly = in_array($tool['name'], ['list_transactions', 'get_transaction', 'list_categories', 'list_debts', 'get_debt', 'get_yearly_payment_plan'], true);
+        $readOnly = in_array($tool['name'], ['list_transactions', 'get_transaction', 'list_categories', 'list_debts', 'get_debt', 'get_yearly_payment_plan', 'get_budgets'], true);
         $creates = in_array($tool['name'], ['create_transaction', 'create_category'], true);
         expect($tool['description'])->not->toBeEmpty()
             ->and($tool['inputSchema']['type'])->toBe('object')
@@ -191,12 +192,12 @@ test('tools advertise financial schemas and mutation annotations and support leg
         'protocolVersion' => '2025-11-25', 'capabilities' => (object) [], 'clientInfo' => ['name' => 'legacy-test', 'version' => '1.0'],
     ]])->assertOk()->assertHeaderMissing('MCP-Session-Id')
         ->assertJsonPath('result.protocolVersion', '2025-11-25')
-        ->assertJsonPath('result.serverInfo.version', '2.0.0')
+        ->assertJsonPath('result.serverInfo.version', '2.1.0')
         ->assertJsonMissingPath('result.capabilities.resources')->assertJsonMissingPath('result.capabilities.prompts');
     expect($initialized->json('result.instructions'))->toContain(config('app.reporting_timezone'));
     Auth::forgetGuards();
     $this->withToken($token)->postJson('/mcp', ['jsonrpc' => '2.0', 'id' => 3, 'method' => 'tools/list'])
-        ->assertOk()->assertHeaderMissing('MCP-Session-Id')->assertJsonCount(11, 'result.tools');
+        ->assertOk()->assertHeaderMissing('MCP-Session-Id')->assertJsonCount(15, 'result.tools');
     financialMcp($token, 'tools/list', [], ['Mcp-Method' => 'tools/call'])->assertBadRequest();
 });
 
@@ -1072,4 +1073,162 @@ test('MCP linking preserves Merchant Rule provenance and split writes appear in 
     $rows = financialMcp($token, 'tools/call', ['name' => 'list_transactions', 'arguments' => ['updated_since' => $checkpoint]])
         ->assertOk()->json('result.structuredContent.transactions');
     expect(array_column($rows, 'id'))->toContain($created['id'], $spending->id);
+});
+
+test('an agent sets, revises and stops recurring monthly budgets without changing earlier or scheduled limits', function () {
+    $owner = User::factory()->create();
+    $category = Category::factory()->for($owner, 'owner')->create();
+    $token = $owner->createToken('agent', ['financial-data:read'])->plainTextToken;
+    $key = ['category_id' => $category->id, 'currency' => 'PEN'];
+    $call = fn (string $tool, array $args) => financialMcp($token, 'tools/call', ['name' => $tool, 'arguments' => $args])
+        ->assertOk()->assertJsonPath('result.isError', false);
+
+    foreach (['2026-01' => '9007199254740993', '2026-05' => '50000', '2026-02' => '25000'] as $month => $amount) {
+        $call('set_budget', [...$key, 'month' => $month, 'limit_minor' => $amount])
+            ->assertJsonPath('result.structuredContent.limit_minor', $amount);
+    }
+    foreach (range(1, 2) as $_) {
+        $call('set_budget', [...$key, 'month' => '2026-02', 'limit_minor' => '30000']);
+        $call('remove_budget', [...$key, 'month' => '2026-03'])->assertJsonPath('result.structuredContent.limit_minor', null);
+    }
+    $this->assertDatabaseCount('budgets', 4);
+    foreach (['2026-01' => '9007199254740993', '2026-02' => '30000', '2026-03' => null, '2026-04' => null, '2026-05' => '50000'] as $month => $limit) {
+        $call('get_budgets', [...$key, 'month' => $month])
+            ->assertJsonPath('result.structuredContent.categories.0.limit_minor', $limit);
+    }
+    $call('get_budgets', [...$key, 'month' => '2026-02', 'currency' => 'USD'])
+        ->assertJsonPath('result.structuredContent.summary.limit_minor', null);
+    $call('set_budget', [...$key, 'month' => '2026-03', 'limit_minor' => '35000']);
+    $this->actingAs($owner)->get('/budgets?month=2026-04')->assertInertia(fn (AssertableInertia $page) => $page
+        ->where('budgets.0.limit_minor', '35000'));
+});
+
+test('agent budget reads match the reporting calendar, parent rollups, proration and category history', function () {
+    $this->travelTo(CarbonImmutable::parse('2026-09-01T02:00:00Z'));
+    $owner = User::factory()->create();
+    $food = Category::factory()->for($owner, 'owner')->create(['name' => 'Food']);
+    $lunch = Category::factory()->for($owner, 'owner')->for($food, 'parent')->create(['name' => 'Lunch']);
+    $budgets = Budget::factory()->for($owner, 'owner');
+    $budgets->create(['category_id' => $food->id, 'limit_minor' => 31000]);
+    $budgets->create(['category_id' => $lunch->id, 'limit_minor' => 6200]);
+    $spending = Transaction::factory()->for($owner, 'owner')->pen()->for($lunch);
+    $spending->create(['occurred_on' => '2026-07-31', 'amount_minor' => 500]);
+    $spending->create(['occurred_on' => '2026-08-31', 'amount_minor' => 4500]);
+    $spending->refund()->create(['occurred_on' => '2026-08-31', 'amount_minor' => 500]);
+    $spending->create(['occurred_on' => '2026-09-01', 'amount_minor' => 400]);
+    $spending->usd()->create(['occurred_on' => '2026-08-31', 'amount_minor' => 100]);
+    $token = $owner->createToken('agent', ['financial-data:read'])->plainTextToken;
+    $read = fn (array $args = []) => financialMcp($token, 'tools/call', ['name' => 'get_budgets', 'arguments' => (object) $args])
+        ->assertOk()->assertJsonPath('result.isError', false);
+
+    $read()->assertJsonPath('result.structuredContent.today', '2026-08-31')
+        ->assertJsonPath('result.structuredContent.period.anchor', '2026-08-01')
+        ->assertJsonPath('result.structuredContent.scope', 'budgeted_categories')
+        ->assertJsonPath('result.structuredContent.summary', ['limit_minor' => '31000', 'actual_minor' => '4000', 'remaining_minor' => '27000'])
+        ->assertJsonCount(2, 'result.structuredContent.categories')
+        ->assertJsonMissingPath('result.structuredContent.history');
+    $read(['category_id' => $lunch->id])->assertJsonPath('result.structuredContent.scope', 'category')
+        ->assertJsonCount(1, 'result.structuredContent.categories')
+        ->assertJsonPath('result.structuredContent.categories.0.path', 'Food > Lunch')
+        ->assertJsonPath('result.structuredContent.summary.remaining_minor', '2200')
+        ->assertJsonCount(12, 'result.structuredContent.history')
+        ->assertJsonPath('result.structuredContent.history.11.actual_minor', '500')
+        ->assertJsonPath('result.structuredContent.history.11.limit_minor', null);
+    $read(['currency' => 'USD'])->assertJsonPath('result.structuredContent.scope', 'active_categories')
+        ->assertJsonPath('result.structuredContent.summary.actual_minor', '100');
+    $read(['period' => 'week', 'anchor' => '2026-08-20'])->assertJsonPath('result.structuredContent.summary.limit_minor', '7000');
+    $read(['period' => 'custom', 'date_from' => '2026-08-31', 'date_to' => '2026-09-03'])
+        ->assertJsonPath('result.structuredContent.summary.limit_minor', '4100')
+        ->assertJsonPath('result.structuredContent.summary.actual_minor', '4000');
+    $read(['period' => 'year'])->assertJsonPath('result.structuredContent.summary.limit_minor', '155000');
+});
+
+test('agent budget groups distinguish explicit unclassified from inheritance without touching transactions', function () {
+    $owner = User::factory()->create();
+    $food = Category::factory()->for($owner, 'owner')->create();
+    $lunch = Category::factory()->for($owner, 'owner')->for($food, 'parent')->create();
+    $transaction = Transaction::factory()->for($owner, 'owner')->for($lunch)->create();
+    $this->travel(1)->hour();
+    $token = $owner->createToken('agent', ['financial-data:read'])->plainTextToken;
+    $set = fn (Category $category, ?string $group) => financialMcp($token, 'tools/call', ['name' => 'set_category_budget_group', 'arguments' => [
+        'category_id' => $category->id, 'group' => $group,
+    ]])->assertOk()->assertJsonPath('result.isError', false)->assertJsonPath('result.structuredContent.override', $group);
+
+    $set($food, 'needs');
+    $set($lunch, 'wants')->assertJsonPath('result.structuredContent.group', 'wants');
+    $set($lunch, 'unclassified')->assertJsonPath('result.structuredContent.group', 'unclassified');
+    $set($lunch, null)->assertJsonPath('result.structuredContent.group', 'needs');
+    foreach (['USD', 'PEN'] as $currency) {
+        financialMcp($token, 'tools/call', ['name' => 'get_budgets', 'arguments' => ['category_id' => $lunch->id, 'currency' => $currency]])
+            ->assertOk()->assertJsonPath('result.structuredContent.categories.0.override', null)
+            ->assertJsonPath('result.structuredContent.categories.0.group', 'needs');
+    }
+    $set($food, null)->assertJsonPath('result.structuredContent.group', 'unclassified');
+    expect($transaction->fresh()->updated_at->equalTo($transaction->updated_at))->toBeTrue();
+    $this->assertDatabaseCount('budgets', 0);
+});
+
+test('agent budget tools isolate owners and reject ambiguous or malformed changes', function () {
+    $owner = User::factory()->create();
+    $category = Category::factory()->for($owner, 'owner')->create(['budget_group' => 'savings']);
+    $foreign = Budget::factory()->create(['month' => '2026-04']);
+    $token = $owner->createToken('agent', ['financial-data:read'])->plainTextToken;
+    $mine = ['category_id' => $category->id];
+    $other = ['category_id' => $foreign->category_id];
+    $key = ['month' => '2026-04', 'currency' => 'PEN'];
+    $limit = [...$key, 'limit_minor' => '50'];
+    $reject = fn (string $name, array $args) => financialMcp($token, 'tools/call', ['name' => $name, 'arguments' => $args])
+        ->assertOk()->assertJsonPath('result.isError', true);
+
+    financialMcp($token, 'tools/call', ['name' => 'get_budgets', 'arguments' => $key])
+        ->assertOk()->assertJsonCount(1, 'result.structuredContent.categories')
+        ->assertJsonPath('result.structuredContent.categories.0.category_id', $category->id);
+    $reject('get_budgets', $other);
+    $reject('set_budget', [...$other, ...$limit]);
+    $reject('remove_budget', [...$other, ...$key]);
+    $reject('set_category_budget_group', [...$other, 'group' => 'needs']);
+    foreach (['', 'other', false] as $invalid) {
+        $reject('set_category_budget_group', [...$mine, 'group' => $invalid]);
+    }
+    $reject('set_category_budget_group', $mine);
+    $reject('remove_budget', [...$mine, ...$limit]);
+    $reject('remove_budget', [...$mine, 'month' => '2026-04']);
+    $reject('set_budget', [...$mine, ...$key]);
+    foreach (['0', '-1', '1.2', 50, '9223372036854775808', null] as $invalid) {
+        $reject('set_budget', [...$mine, ...$key, 'limit_minor' => $invalid]);
+    }
+    foreach ([
+        ['category_id' => (string) $category->id], ['category_id' => null], ['month' => '0000-01'], ['month' => '2026-13'],
+        ['currency' => 'EUR'], ['user_id' => $foreign->user_id],
+    ] as $invalid) {
+        $reject('set_budget', [...$mine, ...$limit, ...$invalid]);
+        $reject('get_budgets', $invalid);
+    }
+    foreach ([
+        ['month' => '2026-04', 'period' => 'year'], ['anchor' => '0000-01-01'], ['period' => 'custom'],
+        ['date_from' => '2026-01-01'], ['period' => 'custom', 'date_from' => '2026-01-01', 'date_to' => '2027-01-01'],
+        ['period' => 'custom', 'date_from' => '2026-02-01', 'date_to' => '2026-01-01'],
+    ] as $invalid) {
+        $reject('get_budgets', $invalid);
+    }
+    $this->assertDatabaseCount('budgets', 1);
+    expect($foreign->fresh()->limit_minor)->toBe($foreign->limit_minor)
+        ->and(Category::findOrFail($foreign->category_id)->budget_group)->toBeNull()
+        ->and($category->fresh()->budget_group)->toBe('savings');
+});
+
+test('agents can edit and stop existing archived limits but cannot start new ones', function () {
+    $owner = User::factory()->create();
+    $category = Category::factory()->for($owner, 'owner')->create(['archived_at' => now()]);
+    Budget::factory()->for($owner, 'owner')->create(['category_id' => $category->id, 'month' => '2026-01']);
+    $token = $owner->createToken('agent', ['financial-data:read'])->plainTextToken;
+    $key = ['category_id' => $category->id, 'currency' => 'PEN', 'month' => '2026-02'];
+    $set = [...$key, 'limit_minor' => '1000'];
+
+    financialMcp($token, 'tools/call', ['name' => 'set_budget', 'arguments' => $set])->assertOk()->assertJsonPath('result.isError', false);
+    financialMcp($token, 'tools/call', ['name' => 'get_budgets', 'arguments' => $key])->assertOk()
+        ->assertJsonPath('result.structuredContent.categories.0.archived', true)
+        ->assertJsonPath('result.structuredContent.summary.limit_minor', '1000');
+    financialMcp($token, 'tools/call', ['name' => 'remove_budget', 'arguments' => $key])->assertOk()->assertJsonPath('result.isError', false);
+    financialMcp($token, 'tools/call', ['name' => 'set_budget', 'arguments' => $set])->assertOk()->assertJsonPath('result.isError', true);
 });

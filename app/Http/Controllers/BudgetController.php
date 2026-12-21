@@ -2,7 +2,9 @@
 
 namespace App\Http\Controllers;
 
+use App\Actions\Budgets\ChangeBudgetLimit;
 use App\Actions\Budgets\ReadBudgets;
+use App\Actions\Budgets\SetCategoryBudgetGroup;
 use App\Actions\Reporting\ReportingPeriod;
 use App\BudgetGroup;
 use App\Currency;
@@ -14,14 +16,14 @@ use App\Models\User;
 use App\Rules\CurrencyAmountRule;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
-use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 
 class BudgetController extends Controller
 {
+    public function __construct(private ChangeBudgetLimit $changeLimit) {}
+
     public function index(IndexBudgetsRequest $request, ReadBudgets $readBudgets): Response
     {
         $filters = $request->validated();
@@ -39,14 +41,13 @@ class BudgetController extends Controller
         ));
     }
 
-    public function classify(Request $request, string $category): RedirectResponse
+    public function classify(Request $request, string $category, SetCategoryBudgetGroup $classify): RedirectResponse
     {
         $owned = Category::query()->whereBelongsTo($request->user(), 'owner')->findOrFail($category);
         $data = $request->validate([
             'group' => ['present', 'nullable', Rule::enum(BudgetGroup::class)],
         ]);
-        $owned->budget_group = $data['group'];
-        $owned->saveQuietly();
+        $classify->handle($owned, isset($data['group']) ? BudgetGroup::from($data['group']) : null);
 
         return back();
     }
@@ -61,39 +62,12 @@ class BudgetController extends Controller
             'amount' => ['required', 'string', new CurrencyAmountRule($currency, mustBePositive: true)],
         ]);
 
-        $owner = $request->user();
         $currency = Currency::from($data['currency']);
-        $budget = DB::transaction(function () use ($owner, $currency, $data): Budget {
-            $category = Category::query()
-                ->whereBelongsTo($owner, 'owner')
-                ->whereKey($data['category_id'])
-                ->availableForAssignment()
-                ->lockForUpdate()
-                ->first();
-
-            if ($category === null) {
-                throw ValidationException::withMessages(['category_id' => 'Choose an active Category.']);
-            }
-
-            $budget = Budget::query()->createOrFirst([
-                'user_id' => $owner->id,
-                'category_id' => $category->id,
-                'month' => $data['month'],
-                'currency' => $currency,
-            ], [
-                'limit_minor' => CurrencyAmount::minorUnits($data['amount'], $currency),
-            ]);
-
-            if (! $budget->wasRecentlyCreated && $budget->limit_minor > 0) {
-                throw ValidationException::withMessages(['category_id' => 'This Category already has a limit for the selected month and currency.']);
-            }
-
-            if (! $budget->wasRecentlyCreated) {
-                $budget->update(['limit_minor' => CurrencyAmount::minorUnits($data['amount'], $currency)]);
-            }
-
-            return $budget;
-        }, 3);
+        $budget = $this->changeLimit->handle(
+            $request->user(), (int) $data['category_id'], $currency, $data['month'],
+            CurrencyAmount::minorUnits($data['amount'], $currency), createOnly: true,
+        );
+        assert($budget instanceof Budget);
 
         return $this->redirectToPlan($budget, 'Budget limit added.');
     }
@@ -123,16 +97,12 @@ class BudgetController extends Controller
         $data = $request->validate(['month' => ['sometimes', 'required', IndexBudgetsRequest::MonthRule]]);
         $month = $data['month'] ?? $limit->month;
 
-        return DB::transaction(function () use ($limit, $month, $amount): Budget {
-            Category::query()->where('user_id', $limit->user_id)->lockForUpdate()->findOrFail($limit->category_id);
-            $key = ['user_id' => $limit->user_id, 'category_id' => $limit->category_id, 'currency' => $limit->currency];
-            $current = Budget::query()->where($key)->where('month', '<=', $month)->latest('month')->first();
-            if ($current === null || $current->id !== $limit->id || $current->limit_minor <= 0) {
-                throw ValidationException::withMessages(['month' => 'This limit changed. Refresh the page to see the current plan.']);
-            }
+        $change = $this->changeLimit->handle(
+            $request->user(), $limit->category_id, $limit->currency, $month, $amount, expectedBudgetId: $limit->id,
+        );
+        assert($change instanceof Budget);
 
-            return Budget::query()->updateOrCreate([...$key, 'month' => $month], ['limit_minor' => $amount]);
-        }, 3);
+        return $change;
     }
 
     private function ownedBudget(User $owner, string $id): Budget
