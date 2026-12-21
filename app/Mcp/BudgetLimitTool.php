@@ -42,7 +42,7 @@ abstract class BudgetLimitTool extends Tool
     {
         return [
             'category_id' => $schema->integer()->min(1)->required(),
-            'month' => $schema->string()->pattern('^(?!0000)[0-9]{4}-(0[1-9]|1[0-2])$')->description('First affected month, YYYY-MM.')->required(),
+            'month' => $schema->string()->pattern(IndexBudgetsRequest::MonthPattern)->description('First affected month, YYYY-MM.')->required(),
             'currency' => $schema->string()->enum(Currency::class)->required(),
         ];
     }

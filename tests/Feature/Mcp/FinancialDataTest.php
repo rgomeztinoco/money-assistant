@@ -182,6 +182,12 @@ test('tools advertise financial schemas and mutation annotations and support leg
             ->and($tool['outputSchema']['type'])->toBe('object')
             ->and($tool['annotations'])->toMatchArray(['readOnlyHint' => $readOnly, 'destructiveHint' => ! $readOnly && ! $creates, 'idempotentHint' => ! $creates, 'openWorldHint' => false]);
     }
+    $byName = array_column($tools, null, 'name');
+    $group = $byName['set_category_budget_group'];
+    expect($group['inputSchema']['required'])->toContain('group')
+        ->and($group['inputSchema']['properties']['group']['enum'])->toContain(null)
+        ->and($group['outputSchema']['properties']['override']['enum'])->toContain(null)
+        ->and($byName['get_budgets']['outputSchema']['properties']['categories']['items']['properties']['override']['enum'])->toContain(null);
     foreach (['income_source', 'transfer_purpose', 'category_assignment_provenance'] as $field) {
         expect($tools[1]['outputSchema']['properties']['transaction']['properties'][$field]['enum'])->toContain(null);
     }
@@ -1188,7 +1194,7 @@ test('agent budget tools isolate owners and reject ambiguous or malformed change
     $reject('remove_budget', [...$other, ...$key]);
     $reject('set_category_budget_group', [...$other, 'group' => 'needs']);
     foreach (['', 'other', false] as $invalid) {
-        $reject('set_category_budget_group', [...$mine, 'group' => $invalid]);
+        $reject('set_category_budget_group', [...$mine, 'group' => $invalid])->assertSee('group');
     }
     $reject('set_category_budget_group', $mine);
     $reject('remove_budget', [...$mine, ...$limit]);

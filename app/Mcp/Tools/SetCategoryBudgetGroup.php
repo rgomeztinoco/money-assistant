@@ -35,7 +35,7 @@ class SetCategoryBudgetGroup extends Tool
         Validator::validate(['arguments' => $request->all()], ['arguments' => 'array:category_id,group']);
         $data = $request->validate([
             'category_id' => ['required', 'integer:strict', 'min:1'],
-            'group' => ['present', 'nullable', Rule::enum(BudgetGroup::class)],
+            'group' => ['present', Rule::requiredIf($request->get('group') !== null), 'nullable', Rule::enum(BudgetGroup::class)],
         ]);
         $category = Category::query()->whereBelongsTo($owner, 'owner')->whereKey($data['category_id'])->first();
         if ($category === null) {

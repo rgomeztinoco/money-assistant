@@ -104,7 +104,7 @@ class GetBudgets extends Tool
         return [
             'currency' => $schema->string()->enum(Currency::class)->default('PEN'),
             'category_id' => $schema->integer()->min(1),
-            'month' => $schema->string()->pattern('^(?!0000)[0-9]{4}-(0[1-9]|1[0-2])$'),
+            'month' => $schema->string()->pattern(IndexBudgetsRequest::MonthPattern),
             'period' => $schema->string()->enum(self::Periods),
             'anchor' => $schema->string()->format('date'),
             'date_from' => $schema->string()->format('date'),
