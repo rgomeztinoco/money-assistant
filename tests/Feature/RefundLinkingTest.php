@@ -269,3 +269,62 @@ test('Categories cannot be nested below a second level', function () {
 
     expect(Category::query()->where('name', 'Third level')->doesntExist())->toBeTrue();
 });
+
+test('void and restore recalculate excess warnings on every active linked Refund', function () {
+    $owner = User::factory()->create();
+    $category = Category::factory()->for($owner, 'owner')->create();
+    $transactions = Transaction::factory()->for($owner, 'owner')->for($category)->pen();
+    $spending = $transactions->spending()->create(['amount_minor' => 10000]);
+    $refunds = $transactions->refund()->count(2)->create(['amount_minor' => 6000]);
+    $this->actingAs($owner);
+    foreach ($refunds as $refund) {
+        $this->put(route('transactions.update', $refund), refundEditData($refund, $spending))->assertSessionHasNoErrors();
+    }
+
+    $queue = fn () => app(ReadReviewQueue::class)->handle($owner);
+    expect($queue()['unresolved_refund_relationship_count'])->toBe(2);
+    foreach ([$refunds[1], $spending] as $transaction) {
+        $this->post(route('transactions.void.store', $transaction))->assertSessionHasNoErrors();
+        expect($queue()['refund_relationships'])->toBe([])
+            ->and($queue()['unresolved_refund_relationship_count'])->toBe(0);
+        $this->delete(route('transactions.void.destroy', $transaction))->assertSessionHasNoErrors();
+        expect(array_column($queue()['refund_relationships'], 'overage_minor'))->toBe(['2000', '2000']);
+    }
+});
+
+test('saving or removing the original Receipt Breakdown updates linked Refund reviews', function () {
+    $owner = User::factory()->create();
+    $category = Category::factory()->for($owner, 'owner')->create();
+    $transactions = Transaction::factory()->for($owner, 'owner')->for($category)->pen();
+    $spending = $transactions->spending()->create(['amount_minor' => 10000]);
+    $refund = $transactions->refund()->create(['amount_minor' => 4000]);
+    $this->actingAs($owner)->put(route('transactions.update', $refund), refundEditData($refund, $spending))->assertSessionHasNoErrors();
+
+    $this->put(route('transactions.receipt_breakdowns.update', $spending), [
+        'line_items' => [['description' => 'Coffee', 'quantity' => null, 'unit_price_minor' => null, 'line_total_minor' => 10000, 'category_id' => $category->id]],
+    ])->assertSessionHasNoErrors();
+    $reviews = app(ReadReviewQueue::class)->handle($owner);
+    expect(array_column($reviews['refund_relationships'], 'reason'))->toBe(['receipt_breakdown_allocation_requires_review']);
+
+    $this->delete(route('transactions.receipt_breakdowns.destroy', $spending))->assertSessionHasNoErrors();
+    expect(app(ReadReviewQueue::class)->handle($owner)['refund_relationships'])->toBe([]);
+});
+
+test('the review backfill clears an obsolete excess warning and restores missing allocation warnings', function () {
+    $owner = User::factory()->create();
+    $transactions = Transaction::factory()->for($owner, 'owner')->pen();
+    $spending = $transactions->spending()->create(['amount_minor' => 10000]);
+    ReceiptBreakdown::factory()->for($spending)->create();
+    $transactions->refund()->create([
+        'original_spending_id' => $spending->id, 'amount_minor' => 6000,
+        'refund_relationship_review_reasons' => ['cumulative_refunds_exceed_spending'],
+    ]);
+    $transactions->refund()->create(['original_spending_id' => $spending->id, 'amount_minor' => 6000, 'voided_at' => now()]);
+
+    $migration = require database_path('migrations/2026_12_31_154846_refresh_linked_refund_reviews.php');
+    $migration->up();
+    $migration->up();
+
+    $reviews = app(ReadReviewQueue::class)->handle($owner);
+    expect(array_column($reviews['refund_relationships'], 'reason'))->toBe(['receipt_breakdown_allocation_requires_review']);
+});

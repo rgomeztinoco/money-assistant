@@ -17,69 +17,11 @@ function normalizeMerchant(description: string): string {
 }
 
 function hasSpendingContribution(transaction: BreakdownTransaction): boolean {
-    return (
-        transaction.kind === 'spending' ||
-        transaction.kind === 'refund' ||
-        netSpending(transaction) !== 0n
-    );
-}
-
-function netSpending(transaction: BreakdownTransaction): bigint {
-    if (transaction.kind === 'debt') {
-        return transaction.direction === 'debit' &&
-            transaction.debt_allocation?.kind === 'repayment'
-            ? BigInt(transaction.debt_allocation.interest_minor)
-            : 0n;
-    }
-
-    return transaction.kind === 'spending'
-        ? BigInt(transaction.amount_minor)
-        : transaction.kind === 'refund'
-          ? -BigInt(transaction.amount_minor)
-          : 0n;
+    return Object.keys(transaction.category_amounts_minor).length > 0;
 }
 
 function income(transaction: BreakdownTransaction): bigint {
-    if (transaction.kind === 'debt') {
-        return transaction.direction === 'credit' &&
-            transaction.debt_allocation?.kind === 'repayment'
-            ? BigInt(transaction.debt_allocation.interest_minor)
-            : 0n;
-    }
-
-    return transaction.kind === 'income'
-        ? BigInt(transaction.amount_minor)
-        : 0n;
-}
-
-function matchesCategory(
-    transaction: BreakdownTransaction,
-    category: string | null,
-): boolean {
-    if (category === null) {
-        return true;
-    }
-
-    if (!hasSpendingContribution(transaction)) {
-        return false;
-    }
-
-    const categories = transaction.split?.length
-        ? transaction.split.map((item) => item.category)
-        : [transaction.category];
-
-    if (category === 'uncategorized') {
-        return categories.includes(null);
-    }
-
-    const directOnly = category.startsWith('direct:');
-    const categoryId = Number(category.replace(/^direct:/, ''));
-
-    return categories.some(
-        (contribution) =>
-            contribution?.id === categoryId ||
-            (!directOnly && contribution?.parent_id === categoryId),
-    );
+    return BigInt(transaction.income_minor);
 }
 
 function matchesFocus(
@@ -111,12 +53,34 @@ function amounts(
 
 export function filterBreakdown(props: BreakdownProps): BreakdownProps {
     const { filters } = props;
+    const category = filters.category;
+
+    if (
+        category === null &&
+        filters.day === null &&
+        filters.focus === null &&
+        filters.merchant === null &&
+        !filters.attention
+    ) {
+        return props;
+    }
+
+    function netSpending(transaction: BreakdownTransaction): bigint {
+        return BigInt(
+            category === null
+                ? transaction.net_spending_minor
+                : transaction.category_amounts_minor[category],
+        );
+    }
+
     const attentionIds = new Set(props.attention_transaction_ids);
     const transactions = props.transaction_days.flatMap(
         (day) => day.transactions,
     );
-    const categoryTransactions = transactions.filter((transaction) =>
-        matchesCategory(transaction, filters.category),
+    const categoryTransactions = transactions.filter(
+        (transaction) =>
+            category === null ||
+            Object.hasOwn(transaction.category_amounts_minor, category),
     );
     const merchantTransactions = categoryTransactions.filter(
         (transaction) =>

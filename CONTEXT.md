@@ -48,6 +48,10 @@ _Avoid_: Duplicate payment, account ledger
 Money borrowed, lent, repaid, or collected against an obligation. It contributes neither to Net Spending nor Income. A Debt Transaction retains its full posted amount and independent Movement Direction and belongs to one Debt. Each repayment's principal and interest reconcile to its full posted amount. Paid interest contributes to Net Spending and may use a Category; received interest contributes to Income under Interest received. Full repayments made and collected are reported separately for each currency and period.
 _Avoid_: Earned Income, ordinary Spending
 
+**Recurring bill**:
+One scheduled payment in a recurring plan. An unpaid bill reserves its planned amount, and a matched Spending Transaction replaces that reservation. A paid bill stays visible and its match can be undone even if the plan no longer includes that date.
+_Avoid_: Duplicate Transaction, posted obligation
+
 **Monthly debt target**:
 An optional plan compared with full non-voided repayments during a calendar month. Targets and progress remain separate by currency and whether the owner owes or is owed. A settled debt retains its recorded target and history but adds no active monthly commitment.
 _Avoid_: Scheduled payment, accrued obligation, automatic repayment
@@ -137,7 +141,7 @@ An owner-created exact merchant-to-active-Category mapping for whole Spending or
 _Avoid_: Model training, hidden preference
 
 **Receipt Breakdown**:
-An itemized allocation attached to a Spending or Refund Transaction whose reconciled amounts replace that Transaction's own Category contribution. Saving an initial or replacement Receipt Breakdown succeeds atomically only when its signed Line Items reconcile exactly to the Transaction amount. It does not create additional Transactions or change the Transaction's amount; the retained Transaction Category is only a fallback.
+An itemized allocation attached to a Spending or Refund Transaction whose reconciled amounts replace that Transaction's own Category contribution. Saving an initial or replacement Receipt Breakdown succeeds atomically only when its signed Line Items reconcile exactly to the Transaction amount. It does not create additional Transactions or change the Transaction's amount; the retained Transaction Category is only a fallback. Filtering by Category counts only its allocated share in daily and merchant totals while the Transaction keeps its full posted amount.
 _Avoid_: Nested transactions, child transactions
 
 **Line Item**:

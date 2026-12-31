@@ -2,7 +2,6 @@
 
 namespace App\Providers;
 
-use App\Actions\Ledger\CountOutstandingReviews;
 use App\Contracts\Gmail;
 use App\Contracts\StatementPdfExtractor;
 use App\Integrations\Gmail\GoogleGmail;
@@ -28,9 +27,6 @@ use Illuminate\Validation\Rules\Password;
 
 class AppServiceProvider extends ServiceProvider
 {
-    /**
-     * Register any application services.
-     */
     public function register(): void
     {
         $this->app->singleton(
@@ -41,8 +37,6 @@ class AppServiceProvider extends ServiceProvider
                 redirectUri: (string) config('services.gmail.redirect_uri'),
             ),
         );
-
-        $this->app->scoped(CountOutstandingReviews::class);
 
         $this->app->singleton(
             SupportedSpendingNotificationRegistry::class,

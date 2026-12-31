@@ -32,6 +32,40 @@ final class NetSpendingAllocation
      */
     public function byCategory(Transaction $transaction, Collection $categoriesById, bool $rollUp = true): array
     {
+        $direct = $this->directAmounts($transaction, $categoriesById->all());
+
+        return $rollUp ? $this->rollUp($direct, $categoriesById->all()) : $direct;
+    }
+
+    public function bySelection(Transaction $transaction, array $categoriesById): array
+    {
+        $direct = $this->directAmounts($transaction, $categoriesById);
+        $amounts = $this->rollUp($direct, $categoriesById);
+        foreach ($direct as $key => $amount) {
+            if (is_int($key)) {
+                $amounts['direct:'.$key] = $amount;
+            }
+        }
+
+        return $amounts;
+    }
+
+    private function rollUp(array $direct, array $categoriesById): array
+    {
+        $amounts = [];
+        foreach ($direct as $id => $amount) {
+            $amounts[$id] = ($amounts[$id] ?? ExactInteger::from(0))->add($amount);
+            $parentId = $categoriesById[$id]->parent_id ?? null;
+            if ($parentId !== null) {
+                $amounts[$parentId] = ($amounts[$parentId] ?? ExactInteger::from(0))->add($amount);
+            }
+        }
+
+        return $amounts;
+    }
+
+    private function directAmounts(Transaction $transaction, array $categoriesById): array
+    {
         $allocations = [];
         if (! $transaction->hasSpendingContribution()) {
             return [];
@@ -44,7 +78,6 @@ final class NetSpendingAllocation
                 categoryId: $transaction->category_id,
                 amount: $transaction->netSpendingAmount(),
                 categoriesById: $categoriesById,
-                rollUp: $rollUp,
             );
 
             return $allocations;
@@ -56,39 +89,19 @@ final class NetSpendingAllocation
                 categoryId: $lineItem->category_id,
                 amount: $transaction->kind->netSpendingAmount($lineItem->line_total_minor),
                 categoriesById: $categoriesById,
-                rollUp: $rollUp,
             );
         }
 
         return $allocations;
     }
 
-    /**
-     * @param  array<int|string, ExactInteger>  $allocations
-     * @param  Collection<int, Category>  $categoriesById
-     */
     private function add(
         array &$allocations,
         ?int $categoryId,
         ExactInteger $amount,
-        Collection $categoriesById,
-        bool $rollUp,
+        array $categoriesById,
     ): void {
-        $category = $categoryId === null ? null : $categoriesById->get($categoryId);
-
-        if ($category === null) {
-            $allocations['uncategorized'] = ($allocations['uncategorized'] ?? ExactInteger::from(0))
-                ->add($amount);
-
-            return;
-        }
-
-        $allocations[$category->id] = ($allocations[$category->id] ?? ExactInteger::from(0))
-            ->add($amount);
-
-        if ($rollUp && $category->parent_id !== null) {
-            $allocations[$category->parent_id] = ($allocations[$category->parent_id] ?? ExactInteger::from(0))
-                ->add($amount);
-        }
+        $key = isset($categoriesById[$categoryId]) ? $categoryId : 'uncategorized';
+        $allocations[$key] = ($allocations[$key] ?? ExactInteger::from(0))->add($amount);
     }
 }
