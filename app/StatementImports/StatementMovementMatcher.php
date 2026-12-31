@@ -8,11 +8,12 @@ use App\Models\User;
 use App\StatementMovementClassification;
 use App\StatementMovementMatchStatus;
 use App\StatementMovementReviewReason;
-use App\TransactionKind;
+use App\TransferPurpose;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
 
+/** @phpstan-import-type RecordedTransaction from StatementMovementMatch */
 final class StatementMovementMatcher
 {
     public const DATE_PROXIMITY_DAYS = 3;
@@ -29,6 +30,7 @@ final class StatementMovementMatcher
                 $preview->periodEnd->addDays(self::DATE_PROXIMITY_DAYS)->toDateString(),
             ])
             ->whereDoesntHave('statementMovement')
+            ->with('debtEntry:transaction_id,kind')
             ->oldest('occurred_on')
             ->oldest('id')
             ->get([
@@ -43,19 +45,14 @@ final class StatementMovementMatcher
                 'kind',
                 'transfer_purpose',
             ]);
-        $matchedMovements = [];
+        $matches = [];
+        $candidateClaimCounts = [];
 
         foreach ($preview->movements as $movement) {
             $match = $this->matchMovement($preview, $movement, $transactions);
-            $matchedTransaction = $transactions->firstWhere('id', $match->transactionId);
-            $matchedMovements[] = $movement->withMatch($match,
-                $matchedTransaction?->kind === TransactionKind::Debt ? StatementMovementClassification::Debt : null);
+            $matches[] = $match;
 
-        }
-        $candidateClaimCounts = [];
-
-        foreach ($matchedMovements as $movement) {
-            foreach ($movement->match->candidates as $candidate) {
+            foreach ($match->candidates as $candidate) {
                 if (! $candidate['evidence']['plausible']) {
                     continue;
                 }
@@ -66,15 +63,15 @@ final class StatementMovementMatcher
 
         $movements = [];
 
-        foreach ($matchedMovements as $movement) {
-            $match = $movement->match ?? StatementMovementMatch::fresh();
+        foreach ($preview->movements as $index => $movement) {
+            $match = $matches[$index];
             $hasCollision = collect($match->candidates)->contains(
                 fn (array $candidate): bool => $candidate['evidence']['plausible']
                     && ($candidateClaimCounts[$candidate['id']] ?? 0) > 1,
             );
 
             if (! $hasCollision) {
-                $movements[] = $movement;
+                $movements[] = $movement->withMatch($match);
 
                 continue;
             }
@@ -99,8 +96,7 @@ final class StatementMovementMatcher
             movements: $movements,
             informationalValues: $preview->informationalValues,
             reconciliation: $preview->reconciliation,
-            transfers: $transactions->filter(fn (Transaction $transaction) => $transaction->kind === TransactionKind::Transfer)
-                ->map($this->candidate(...))->values()->all(),
+            recordedTransactions: array_values($transactions->map($this->candidate(...))->all()),
         );
     }
 
@@ -121,7 +117,6 @@ final class StatementMovementMatcher
         $candidates = $transactions->map(function (Transaction $transaction) use ($preview, $movement, $movementKey, $isCardPayment, $transactionKind, $transferPurpose): ?array {
             $transactionKey = $this->merchantNormalizer->normalizeOrNull($transaction->description);
             $descriptionMatches = $transactionKey !== null && $transactionKey === $movementKey;
-            $descriptionResembles = $this->descriptionsResemble($transactionKey, $movementKey);
             $lastFourMatches = $preview->instrumentLastFour !== null
                 && $transaction->instrument_last_four !== null
                 && hash_equals($preview->instrumentLastFour, $transaction->instrument_last_four);
@@ -135,31 +130,12 @@ final class StatementMovementMatcher
             $amountMatches = (string) $transaction->amount_minor === $movement->amountMinor;
             $currencyMatches = $transaction->currency === $movement->currency;
             $directionMatches = $transaction->direction === $movement->direction;
-            $kindMatches = $transactionKind === null || $transaction->kind === $transactionKind || $transaction->kind === TransactionKind::Debt;
-            $transferPurposeMatches = $transaction->kind === TransactionKind::Debt || $transferPurpose === null
-                || $transaction->transfer_purpose === $transferPurpose;
+            $cardCounterpart = $isCardPayment && $transaction->transfer_purpose === TransferPurpose::CardPayment && ! $directionMatches;
             $dateMatches = $dateDifference <= self::DATE_PROXIMITY_DAYS;
-            $isPlausible = $amountMatches
-                && $currencyMatches
-                && ($directionMatches || ($isCardPayment && $transaction->kind !== TransactionKind::Debt))
-                && $dateMatches
-                && $kindMatches
-                && $transferPurposeMatches;
-            $conflictingFieldCount = collect([
-                $amountMatches,
-                $currencyMatches,
-                $directionMatches || ($isCardPayment && $transaction->kind !== TransactionKind::Debt),
-                $kindMatches && $transferPurposeMatches,
-            ])->filter(fn (bool $matches): bool => ! $matches)->count();
-            $hasIdentityConflict = $dateMatches
-                && $descriptionMatches
-                && ($lastFourMatches || $labelMatches)
-                && $conflictingFieldCount > 0;
+            $isPlausible = $amountMatches && $currencyMatches && ($directionMatches || $cardCounterpart) && $dateMatches;
+            $sameIdentity = $dateMatches && $descriptionMatches && ($lastFourMatches || $labelMatches);
 
-            $possibleTransfer = $transaction->kind === TransactionKind::Transfer
-                && $amountMatches && $currencyMatches && $directionMatches && $dateMatches;
-
-            if (! $isPlausible && ! $hasIdentityConflict && ! $possibleTransfer) {
+            if (! $isPlausible && ! $sameIdentity) {
                 return null;
             }
 
@@ -173,10 +149,10 @@ final class StatementMovementMatcher
                     'date_proximity' => $dateMatches,
                     'instrument' => $lastFourMatches || $labelMatches,
                     'description' => $descriptionMatches,
-                    'description_resemblance' => $descriptionResembles,
-                    'kind' => $kindMatches,
-                    'transfer_purpose' => $transferPurposeMatches,
-                    'card_payment_counterpart' => $isCardPayment && $transaction->kind !== TransactionKind::Debt && ! $directionMatches,
+                    'description_resemblance' => $this->descriptionsResemble($transactionKey, $movementKey),
+                    'kind' => $transactionKind === null || $transaction->kind === $transactionKind,
+                    'transfer_purpose' => $transferPurpose === null || $transaction->transfer_purpose === $transferPurpose,
+                    'card_payment_counterpart' => $cardCounterpart,
                     'plausible' => $isPlausible,
                 ],
             ];
@@ -194,16 +170,7 @@ final class StatementMovementMatcher
                 : StatementMovementMatch::fresh();
         }
 
-        $plausibleCandidates = collect($candidates)
-            ->filter(fn (array $candidate): bool => $candidate['evidence']['plausible'])
-            ->values()
-            ->all();
-        $conflictingCandidates = collect($candidates)
-            ->reject(fn (array $candidate): bool => $candidate['evidence']['plausible'])
-            ->values()
-            ->all();
-
-        if ($conflictingCandidates !== []) {
+        if (collect($candidates)->contains(fn (array $candidate): bool => ! $candidate['evidence']['plausible'])) {
             return new StatementMovementMatch(
                 status: StatementMovementMatchStatus::Ambiguous,
                 transactionId: null,
@@ -213,26 +180,17 @@ final class StatementMovementMatcher
             );
         }
 
-        if ($transactionKind === null) {
-            return new StatementMovementMatch(
-                status: StatementMovementMatchStatus::Ambiguous,
-                transactionId: null,
-                candidates: $plausibleCandidates,
-                evidence: [],
-                reviewReason: StatementMovementReviewReason::LowConfidence,
-            );
-        }
-
-        if (count($plausibleCandidates) === 1
-            && $plausibleCandidates[0]['date_difference_days'] === 0
-            && $plausibleCandidates[0]['evidence']['description_resemblance']) {
+        if (count($candidates) === 1
+            && $candidates[0]['compatible_classifications'] !== []
+            && $candidates[0]['date_difference_days'] === 0
+            && $candidates[0]['evidence']['description_resemblance']) {
             return new StatementMovementMatch(
                 status: StatementMovementMatchStatus::Matched,
-                transactionId: $plausibleCandidates[0]['id'],
-                candidates: $plausibleCandidates,
+                transactionId: $candidates[0]['id'],
+                candidates: $candidates,
                 evidence: [
-                    ...$plausibleCandidates[0]['evidence'],
-                    'date_difference_days' => $plausibleCandidates[0]['date_difference_days'],
+                    ...$candidates[0]['evidence'],
+                    'date_difference_days' => $candidates[0]['date_difference_days'],
                 ],
             );
         }
@@ -240,15 +198,15 @@ final class StatementMovementMatcher
         return new StatementMovementMatch(
             status: StatementMovementMatchStatus::Ambiguous,
             transactionId: null,
-            candidates: $plausibleCandidates,
+            candidates: $candidates,
             evidence: [],
-            reviewReason: count($plausibleCandidates) > 1
+            reviewReason: count($candidates) > 1
                 ? StatementMovementReviewReason::MultipleMatches
                 : StatementMovementReviewReason::LowConfidence,
         );
     }
 
-    /** @return array{id: int, occurred_on: string, amount_minor: string, currency: string, direction: string, description: string, instrument_label: string|null, instrument_last_four: string|null, kind: string, transfer_purpose: string|null, compatible_classifications: list<string>} */
+    /** @return RecordedTransaction */
     private function candidate(Transaction $transaction): array
     {
         return [
@@ -262,6 +220,7 @@ final class StatementMovementMatcher
             'instrument_last_four' => $transaction->instrument_last_four,
             'kind' => $transaction->kind->value,
             'transfer_purpose' => $transaction->transfer_purpose?->value,
+            'debt_entry_kind' => $transaction->debtEntry?->kind->value,
             'compatible_classifications' => array_values(array_map(
                 fn (StatementMovementClassification $classification): string => $classification->value,
                 array_filter(

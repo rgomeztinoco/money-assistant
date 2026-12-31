@@ -1,5 +1,8 @@
 <?php
 
+use App\Actions\Debts\RecordDebtEntry;
+use App\DebtEntryKind;
+use App\Models\Debt;
 use App\Models\StatementImport;
 use App\Models\StatementMovement;
 use App\Models\Transaction;
@@ -7,6 +10,7 @@ use App\Models\User;
 use App\MovementDirection;
 use App\TransactionKind;
 use App\TransferPurpose;
+use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Process\InvokedProcess;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Process;
@@ -94,7 +98,7 @@ test('the owner reviews the full statement with automatic matches and confirms t
         ->and($page->value('#movement-2-resolution'))
         ->toBe("link:{$recordedTransaction->id}")
         ->and($page->script("document.querySelector('#movement-2-resolution').selectedOptions[0].textContent"))
-        ->toBe('#'.$recordedTransaction->id.' · 20 Jan 2026 · −S/ 20.00 · Grocery')
+        ->toBe('Grocery')
         ->and($page->script("document.querySelector('[data-test=statement-movements]').textContent.includes('Low-confidence match')"))
         ->toBeFalse();
     $page
@@ -449,9 +453,12 @@ test('editing a purchase reruns transfer matching and requires an explicit decis
         ->assertPresent('[data-test="home-context-bar"]')->navigate($this->browserApplicationUrl.'/statement-imports/create');
     selectPdfInBrowser($page, '#preview-statement', SyntheticPdf::fromText((string) file_get_contents(base_path('tests/Fixtures/Statements/interbank.txt'))));
     $page->resize(1920, 1100)->press('Upload and check')
-        ->assertSee('Possible recorded transfer')
+        ->assertSee('Possible transfer')
         ->assertSelected('#movement-3-classification', 'purchase')
         ->assertSelected('#movement-3-resolution', '')
+        ->assertScript("document.querySelector('#movement-3-resolution').getBoundingClientRect().top === document.querySelector('#movement-3-classification').getBoundingClientRect().top")
+        ->assertScript("document.querySelector('#movement-3-resolution + small').getBoundingClientRect().top >= document.querySelector('#movement-3-resolution').getBoundingClientRect().bottom")
+        ->assertScript("Array.from(document.querySelectorAll('[data-test=statement-import-totals] dd'), el => el.textContent).join(',') === '6,3,1,2'")
         ->screenshot(filename: 'statement-transfer-review')
         ->select('#movement-3-resolution', 'create')
         ->click('[data-test="statement-movement-3"] button')
@@ -459,7 +466,7 @@ test('editing a purchase reruns transfer matching and requires an explicit decis
         ->assertNotPresent('#movement-3-resolution option[value="link:'.$transfer->id.'"]')
         ->fill('#movement-3-amount', '1000')
         ->press('Close')
-        ->assertSee('Possible recorded transfer')
+        ->assertSee('Possible transfer')
         ->assertSelected('#movement-3-resolution', '')
         ->select('#movement-3-resolution', 'link:'.$transfer->id)
         ->assertSelected('#movement-3-classification', 'transfer')
@@ -467,4 +474,84 @@ test('editing a purchase reruns transfer matching and requires an explicit decis
         ->press('Confirm import')->assertScript("window.location.pathname !== '/statement-imports/create'")->assertPathBeginsWith('/statement-imports/')->assertSee('Statement Import')
         ->assertNoJavaScriptErrors();
     expect($transfer->refresh()->statementMovement)->not->toBeNull();
+});
+
+test('a recorded debt payment is offered directly on a purchase and keeps its allocation', function () {
+    $owner = User::factory()->create();
+    $debt = Debt::factory()->for($owner, 'owner')->create(['name' => 'Family loan', 'opened_on' => '2026-01-01']);
+    app(RecordDebtEntry::class)->handle(
+        $owner, $debt, DebtEntryKind::Repayment, CarbonImmutable::parse('2026-02-03'),
+        1000, null, null, null, principal: 700, interest: 300, interestIsNew: true,
+    );
+    $payment = $owner->transactions()->sole();
+    $page = visit($this->browserApplicationUrl.'/login');
+    $page->type('#email', $owner->email)->type('#password', 'password')->click('[data-test="login-button"]')
+        ->assertPresent('[data-test="home-context-bar"]')->navigate($this->browserApplicationUrl.'/statement-imports/create');
+    selectPdfInBrowser($page, '#preview-statement', SyntheticPdf::fromText((string) file_get_contents(base_path('tests/Fixtures/Statements/bcp.txt'))));
+
+    $page->press('Upload and check')
+        ->assertSee('Possible debt payment')
+        ->assertSelected('#movement-3-classification', 'purchase')
+        ->assertSelected('#movement-3-resolution', '')
+        ->select('#movement-3-resolution', 'link:'.$payment->id)
+        ->assertSelected('#movement-3-classification', 'debt')
+        ->assertDontSee('Possible debt payment')
+        ->assertScript("document.querySelector('#movement-3-resolution').selectedOptions[0].textContent === 'Family loan'")
+        ->select('#movement-3-resolution', 'create')
+        ->assertSelected('#movement-3-classification', 'purchase')
+        ->select('#movement-3-resolution', 'link:'.$payment->id)
+        ->select('#movement-4-classification', 'income')
+        ->press('Confirm import')
+        ->assertScript("window.location.pathname !== '/statement-imports/create'")
+        ->assertSee('Statement Import')->assertNoJavaScriptErrors();
+
+    expect($payment->refresh()->statementMovement->classification->value)->toBe('debt')
+        ->and($payment->debtEntry->principal_minor)->toBe(700)
+        ->and($payment->debtEntry->interest_minor)->toBe(300)
+        ->and($debt->fresh()->balance()->value())->toBe('9300')
+        ->and($owner->transactions()->count())->toBe(5);
+});
+
+test('unclassified deposits offer mixed matches and can link a collection revealed by an edit', function () {
+    $owner = User::factory()->create();
+    $refund = Transaction::factory()->for($owner, 'owner')->refund()->pen()->create([
+        'description' => 'Returned shoes', 'amount_minor' => 5000, 'occurred_on' => '2026-02-04',
+    ]);
+    Transaction::factory()->for($owner, 'owner')->income()->pen()->create([
+        'description' => 'Consulting', 'amount_minor' => 5000, 'occurred_on' => '2026-02-05',
+    ]);
+    $debt = Debt::factory()->for($owner, 'owner')->create([
+        'direction' => 'receivable', 'name' => 'Travel advance', 'opened_on' => '2026-01-01',
+    ]);
+    app(RecordDebtEntry::class)->handle(
+        $owner, $debt, DebtEntryKind::Repayment, CarbonImmutable::parse('2026-02-08'),
+        5100, null, null, null,
+    );
+    $collection = $debt->entries()->sole()->transaction;
+
+    $page = visit($this->browserApplicationUrl.'/login');
+    $page->type('#email', $owner->email)->type('#password', 'password')->click('[data-test="login-button"]')
+        ->assertPresent('[data-test="home-context-bar"]')->navigate($this->browserApplicationUrl.'/statement-imports/create');
+    selectPdfInBrowser($page, '#preview-statement', SyntheticPdf::fromText((string) file_get_contents(base_path('tests/Fixtures/Statements/bcp.txt'))));
+
+    $page->press('Upload and check')
+        ->assertSee('2 possible matches')
+        ->assertSelected('#movement-4-classification', 'needs_classification')
+        ->select('#movement-4-resolution', 'link:'.$refund->id)
+        ->assertSelected('#movement-4-classification', 'refund')
+        ->click('[data-test="statement-movement-4"] button')
+        ->fill('#movement-4-amount', '5100')
+        ->press('Close')
+        ->assertSee('Possible debt collection')
+        ->assertNotPresent('#movement-4-resolution option[value="link:'.$refund->id.'"]')
+        ->assertButtonDisabled('Confirm import')
+        ->select('#movement-4-resolution', 'link:'.$collection->id)
+        ->assertSelected('#movement-4-classification', 'debt')
+        ->press('Confirm import')
+        ->assertScript("window.location.pathname !== '/statement-imports/create'")
+        ->assertSee('Statement Import')->assertNoJavaScriptErrors();
+
+    expect($collection->refresh()->statementMovement->classification->value)->toBe('debt')
+        ->and($refund->refresh()->statementMovement)->toBeNull()
+        ->and($debt->fresh()->balance()->value())->toBe('4900');
 });

@@ -24,10 +24,19 @@ final readonly class StatementImportPreviewMovement
         public bool $canBeExcluded,
         public array $sourceMetadata,
         public ?StatementMovementMatch $match = null,
+        public ?StatementMovementClassification $parsedClassification = null,
     ) {}
 
-    public function withMatch(StatementMovementMatch $match, ?StatementMovementClassification $classification = null): self
+    public function withMatch(StatementMovementMatch $match): self
     {
+        $classification = $this->classification;
+        if ($match->status === StatementMovementMatchStatus::Matched) {
+            $compatible = $match->candidates[0]['compatible_classifications'];
+            if (! in_array($classification->value, $compatible, true)) {
+                $classification = StatementMovementClassification::from($compatible[0]);
+            }
+        }
+
         return new self(
             sourceRowId: $this->sourceRowId,
             position: $this->position,
@@ -36,11 +45,12 @@ final readonly class StatementImportPreviewMovement
             amountMinor: $this->amountMinor,
             currency: $this->currency,
             direction: $this->direction,
-            classification: $classification ?? $this->classification,
-            contributesToSpending: $classification?->contributesToSpending() ?? $this->contributesToSpending,
+            classification: $classification,
+            contributesToSpending: $classification->contributesToSpending(),
             canBeExcluded: $this->canBeExcluded,
             sourceMetadata: $this->sourceMetadata,
             match: $match,
+            parsedClassification: $this->classification,
         );
     }
 
@@ -92,6 +102,7 @@ final readonly class StatementImportPreviewMovement
             'currency' => $this->currency->value,
             'direction' => $this->direction->value,
             'classification' => $this->classification->value,
+            'parsed_classification' => ($this->parsedClassification ?? $this->classification)->value,
             'contributes_to_spending' => $this->contributesToSpending,
             'can_be_excluded' => $this->canBeExcluded,
             'source_metadata' => $this->sourceMetadata,

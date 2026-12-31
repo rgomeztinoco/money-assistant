@@ -28,6 +28,7 @@ export type StatementMatchCandidate = {
     instrument_last_four: string | null;
     kind: TransactionKind;
     transfer_purpose: TransferPurpose | null;
+    debt_entry_kind: 'funding' | 'repayment' | null;
     compatible_classifications: StatementClassification[];
     date_difference_days?: number;
     evidence?: Record<string, boolean>;
@@ -68,6 +69,7 @@ export type StatementPreviewMovement = {
     currency: Currency;
     direction: StatementDirection;
     classification: StatementClassification;
+    parsed_classification: StatementClassification;
     contributes_to_spending: boolean;
     can_be_excluded: boolean;
     source_metadata: Record<string, unknown>;
@@ -111,7 +113,7 @@ export type StatementImportPreview = {
     instrument_label: string;
     instrument_last_four: string | null;
     movements: StatementPreviewMovement[];
-    transfers: StatementMatchCandidate[];
+    recorded_transactions: StatementMatchCandidate[];
     informational_values: Array<{
         label: string;
         value: string;

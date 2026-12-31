@@ -425,13 +425,6 @@ test('an identity match with conflicting financial data requires review', functi
         'currency' => 'USD',
     ], 'amount'],
     'Movement Direction' => [['direction' => MovementDirection::Credit], 'direction'],
-    'Transaction Kind' => [[
-        'kind' => TransactionKind::Spending,
-        'transfer_purpose' => null,
-    ], 'kind'],
-    'Transfer Purpose' => [[
-        'transfer_purpose' => TransferPurpose::Internal,
-    ], 'transfer_purpose'],
 ]);
 
 test('ambiguous statement movements cannot select the same Transaction twice', function () {
@@ -786,4 +779,76 @@ test('a purchase with the same outgoing amount as a recorded transfer requires a
     $workflow->confirm($owner, $file(), $confirmation);
     expect($transfer->refresh()->statementMovement)->not->toBeNull()
         ->and($owner->transactions()->count())->toBe(5);
+});
+
+test('a unique same-day match adopts the recorded classification across parser guesses', function (int $index, string $factory, ?TransferPurpose $purpose, string $classification) {
+    $owner = User::factory()->create();
+    $workflow = app(StatementImportWorkflow::class);
+    $file = fn () => UploadedFile::fake()->createWithContent('statement.pdf', unifiedIngestionStatementPdf());
+    $row = $workflow->preview($owner, $file())->movements[$index];
+    $transaction = Transaction::factory()->for($owner, 'owner')->pen()->{$factory}()->create([
+        'description' => $row->description,
+        'amount_minor' => $row->amountMinor,
+        'occurred_on' => $row->occurredOn,
+        'instrument_label' => 'BCP Cuenta Digital',
+        'transfer_purpose' => $purpose,
+    ]);
+
+    $preview = $workflow->preview($owner, $file());
+    expect($preview->movements[$index]->match->transactionId)->toBe($transaction->id)
+        ->and($preview->movements[$index]->classification->value)->toBe($classification);
+    $confirmation = unifiedIngestionConfirmation($preview);
+    if ($index === 0) {
+        // The other WARDA row has the same identity but a different amount and direction.
+        expect($preview->movements[1]->match->reviewReason->value)->toBe('conflicting_data');
+        $confirmation['movements'][1]['resolution'] = 'create';
+    }
+    $workflow->confirm($owner, $file(), $confirmation);
+    expect($transaction->refresh()->statementMovement->classification->value)->toBe($classification);
+})->with([
+    'savings to spending' => [0, 'spending', null, 'purchase'],
+    'savings to internal transfer' => [0, 'transfer', TransferPurpose::Internal, 'transfer'],
+    'spending to savings' => [3, 'transfer', TransferPurpose::Savings, 'savings'],
+    'unclassified to refund' => [4, 'refund', null, 'refund'],
+    'unclassified to income' => [4, 'income', null, 'income'],
+    'preserves a compatible tax classification' => [2, 'spending', null, 'tax'],
+]);
+
+test('edited movements can only link newly eligible records with confirmed compatible details', function () {
+    $owner = User::factory()->create();
+    $refund = Transaction::factory()->for($owner, 'owner')->refund()->pen()->create([
+        'description' => 'Returned shoes', 'amount_minor' => 5100, 'occurred_on' => '2026-02-02',
+    ]);
+    $workflow = app(StatementImportWorkflow::class);
+    $file = fn () => UploadedFile::fake()->createWithContent('statement.pdf', unifiedIngestionStatementPdf());
+    $preview = $workflow->preview($owner, $file());
+    $confirmation = unifiedIngestionConfirmation($preview);
+    $confirmation['movements'][4] = [
+        ...$confirmation['movements'][4], 'classification' => 'refund', 'amount_minor' => '5100',
+        'resolution' => 'link', 'transaction_id' => $refund->id, 'owner_confirmed_match' => true,
+    ];
+
+    foreach ([
+        ['classification' => 'income'], ['occurred_on' => '2026-02-06'], ['occurred_on' => '2026-01-29'],
+        ['amount_minor' => '5200'], ['currency' => 'USD'], ['owner_confirmed_match' => false],
+    ] as $invalid) {
+        $changed = $confirmation;
+        $changed['movements'][4] = [...$changed['movements'][4], ...$invalid];
+        expect(fn () => $preview->validateConfirmation($changed))->toThrow(StatementImportValidationException::class);
+    }
+    $workflow->confirm($owner, $file(), $confirmation);
+    expect($refund->refresh()->statementMovement->classification->value)->toBe('refund');
+});
+
+test('a transfer without a compatible purpose is left for review', function () {
+    $owner = User::factory()->create();
+    Transaction::factory()->for($owner, 'owner')->transfer()->pen()->create([
+        'description' => 'WARDA', 'amount_minor' => 2000, 'occurred_on' => '2026-02-01', 'transfer_purpose' => null,
+    ]);
+    $preview = app(StatementImportWorkflow::class)->preview(
+        $owner, UploadedFile::fake()->createWithContent('statement.pdf', unifiedIngestionStatementPdf()),
+    );
+
+    expect($preview->movements[0]->match->status->value)->toBe('ambiguous')
+        ->and($preview->movements[0]->match->transactionId)->toBeNull();
 });

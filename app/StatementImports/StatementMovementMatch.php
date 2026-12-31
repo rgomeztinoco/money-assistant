@@ -14,12 +14,13 @@ use App\StatementMovementReviewReason;
  *     date_proximity: bool,
  *     instrument: bool,
  *     description: bool,
+ *     description_resemblance: bool,
  *     kind: bool,
  *     transfer_purpose: bool,
  *     card_payment_counterpart: bool,
  *     plausible: bool
  * }
- * @phpstan-type Candidate array{
+ * @phpstan-type RecordedTransaction array{
  *     id: int,
  *     occurred_on: string,
  *     amount_minor: string,
@@ -30,9 +31,12 @@ use App\StatementMovementReviewReason;
  *     instrument_last_four: string|null,
  *     kind: string,
  *     transfer_purpose: string|null,
- *     compatible_classifications: list<string>,
+ *     debt_entry_kind: string|null,
+ *     compatible_classifications: list<string>, ...
+ * }
+ * @phpstan-type Candidate RecordedTransaction&array{
  *     date_difference_days: int,
- *     evidence: CandidateEvidence
+ *     evidence: CandidateEvidence, ...
  * }
  */
 final readonly class StatementMovementMatch
@@ -63,10 +67,7 @@ final readonly class StatementMovementMatch
     ): ?array {
         $candidate = collect($this->candidates)->firstWhere('id', $transactionId);
 
-        if (! is_array($candidate)
-            || $candidate['kind'] !== $classification->transactionKind()?->value
-            || ($classification->transferPurpose() !== null
-                && $candidate['transfer_purpose'] !== $classification->transferPurpose()->value)) {
+        if (! is_array($candidate) || ! in_array($classification->value, $candidate['compatible_classifications'], true)) {
             return null;
         }
 
