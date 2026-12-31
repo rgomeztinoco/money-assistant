@@ -2,7 +2,7 @@
 
 namespace App\Http\Requests;
 
-use App\Models\YearlyPayment;
+use App\Models\RecurringExpense;
 use Illuminate\Foundation\Http\FormRequest;
 
 class ChangeYearlyPaymentStateRequest extends FormRequest
@@ -11,7 +11,7 @@ class ChangeYearlyPaymentStateRequest extends FormRequest
     {
         $payment = $this->route('yearly_payment');
 
-        return $payment instanceof YearlyPayment && $payment->user_id === $this->user()->getKey();
+        return $payment instanceof RecurringExpense && $payment->user_id === $this->user()->getKey();
     }
 
     /** @return array<string, array<string>> */

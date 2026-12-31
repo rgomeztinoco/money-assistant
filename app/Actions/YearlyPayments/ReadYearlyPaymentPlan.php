@@ -4,8 +4,8 @@ namespace App\Actions\YearlyPayments;
 
 use App\Currency;
 use App\ExactInteger;
+use App\Models\RecurringExpense;
 use App\Models\User;
-use App\Models\YearlyPayment;
 use App\Models\YearlyPaymentSetting;
 use Carbon\CarbonImmutable;
 
@@ -22,8 +22,8 @@ final class ReadYearlyPaymentPlan
     {
         $timezone = config('app.reporting_timezone');
         $today = CarbonImmutable::now($timezone)->startOfDay();
-        $payments = YearlyPayment::query()->whereBelongsTo($owner, 'owner')->where('frequency', 'yearly')->orderBy('id')->get();
-        $commitments = $payments->map(fn (YearlyPayment $payment): array => [
+        $payments = RecurringExpense::query()->whereBelongsTo($owner, 'owner')->where('frequency', 'yearly')->orderBy('id')->get();
+        $commitments = $payments->map(fn (RecurringExpense $payment): array => [
             'id' => $payment->id,
             'name' => $payment->name,
             'amount_minor' => (string) $payment->amount_minor,

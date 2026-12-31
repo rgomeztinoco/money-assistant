@@ -4,8 +4,8 @@ namespace App\Http\Controllers;
 
 use App\Actions\RecurringExpenses\ReadRecurringPlan;
 use App\Http\Requests\LinkTransactionYearlyPaymentRequest;
+use App\Models\RecurringExpense;
 use App\Models\Transaction;
-use App\Models\YearlyPayment;
 use App\TransactionKind;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -25,7 +25,7 @@ class TransactionYearlyPaymentController extends Controller
 
         return response()->json(['category_options' => $data['category_options'], 'category_id' => $transaction->category_id,
             'commitments' => $data['recurring_plans'],
-            'yearly_payment_id' => $transaction->yearly_payment_id,
+            'yearly_payment_id' => $transaction->recurring_expense_id,
         ]);
     }
 
@@ -38,15 +38,15 @@ class TransactionYearlyPaymentController extends Controller
                 throw ValidationException::withMessages(['yearly_payment_id' => 'Choose an active Spending Transaction.']);
             }
 
-            if ($transaction->yearly_payment_id !== null) {
-                throw ValidationException::withMessages(['yearly_payment_id' => 'This Transaction is already linked to a yearly payment.']);
+            if ($transaction->recurring_expense_id !== null) {
+                throw ValidationException::withMessages(['yearly_payment_id' => 'This Transaction is already linked to a recurring expense.']);
             }
 
             $payment = $request->filled('yearly_payment_id')
-                ? YearlyPayment::query()->whereBelongsTo($request->user(), 'owner')->findOrFail($request->integer('yearly_payment_id'))
-                : YearlyPayment::query()->create(['user_id' => $request->user()->getKey(), ...$request->paymentAttributes()]);
+                ? RecurringExpense::query()->whereBelongsTo($request->user(), 'owner')->findOrFail($request->integer('yearly_payment_id'))
+                : RecurringExpense::query()->create(['user_id' => $request->user()->getKey(), ...$request->paymentAttributes()]);
 
-            $transaction->yearlyPayment()->associate($payment);
+            $transaction->recurringExpense()->associate($payment);
             $transaction->save();
         });
 

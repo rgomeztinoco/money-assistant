@@ -5,7 +5,7 @@ namespace App\Http\Controllers;
 use App\Actions\RecurringExpenses\ReadOccurrences;
 use App\Actions\RecurringExpenses\ReadRecurringPlan;
 use App\Http\Requests\SaveYearlyPaymentRequest;
-use App\Models\YearlyPayment;
+use App\Models\RecurringExpense;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -21,16 +21,16 @@ class YearlyPaymentController extends Controller
 
     public function store(SaveYearlyPaymentRequest $request): RedirectResponse
     {
-        YearlyPayment::query()->create(['user_id' => $request->user()->getKey(), ...$request->paymentAttributes()]);
+        RecurringExpense::query()->create(['user_id' => $request->user()->getKey(), ...$request->paymentAttributes()]);
         Inertia::flash('toast', ['type' => 'success', 'message' => 'Recurring expense added.']);
 
         return $this->redirectToWorkspace('yearly_payments.index');
     }
 
-    public function update(SaveYearlyPaymentRequest $request, YearlyPayment $yearlyPayment, ReadOccurrences $occurrences): RedirectResponse
+    public function update(SaveYearlyPaymentRequest $request, RecurringExpense $yearlyPayment, ReadOccurrences $occurrences): RedirectResponse
     {
         DB::transaction(function () use ($request, $yearlyPayment, $occurrences) {
-            $payment = YearlyPayment::query()->whereKey($yearlyPayment->id)->lockForUpdate()->firstOrFail();
+            $payment = RecurringExpense::query()->whereKey($yearlyPayment->id)->lockForUpdate()->firstOrFail();
             $payment->fill($request->paymentAttributes());
             if ($payment->isDirty(['name', 'amount_minor', 'merchant']) && ! $payment->isDirty(['frequency', 'first_due_on', 'currency'])) {
                 $occurrences->preserveMatches($request->user(), $payment);

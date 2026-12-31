@@ -10,9 +10,9 @@ use App\Models\DebtEntry;
 use App\Models\LineItem;
 use App\Models\MerchantRule;
 use App\Models\ReceiptBreakdown;
+use App\Models\RecurringExpense;
 use App\Models\Transaction;
 use App\Models\User;
-use App\Models\YearlyPayment;
 use App\Models\YearlyPaymentSetting;
 use App\TransactionKind;
 use Carbon\CarbonImmutable;
@@ -541,14 +541,14 @@ test('assistant category filters and review state classify only paid debt intere
 test('the yearly-payment MCP tool returns the same exact owner plan as the web without mutating records', function () {
     $this->travelTo(CarbonImmutable::parse('2026-10-09 02:00:00', 'UTC'));
     $owner = User::factory()->create();
-    $payment = YearlyPayment::factory()->for($owner, 'owner')->create(['name' => 'Insurance', 'amount_minor' => 240000, 'cushion_minor' => 120, 'due_month_day' => '10-08']);
-    YearlyPayment::factory()->for($owner, 'owner')->create(['name' => 'Course', 'amount_minor' => 100, 'cushion_minor' => 1, 'currency' => 'USD', 'due_month_day' => '11-08']);
-    YearlyPayment::factory()->for($owner, 'owner')->paused()->create(['name' => 'Paused checkup', 'due_month_day' => '10-08']);
+    $payment = RecurringExpense::factory()->for($owner, 'owner')->create(['name' => 'Insurance', 'amount_minor' => 240000, 'cushion_minor' => 120, 'due_month_day' => '10-08']);
+    RecurringExpense::factory()->for($owner, 'owner')->create(['name' => 'Course', 'amount_minor' => 100, 'cushion_minor' => 1, 'currency' => 'USD', 'due_month_day' => '11-08']);
+    RecurringExpense::factory()->for($owner, 'owner')->paused()->create(['name' => 'Paused checkup', 'due_month_day' => '10-08']);
     YearlyPaymentSetting::factory()->for($owner, 'owner')->create(['pen_per_usd' => '3.7500']);
     $other = User::factory()->create();
-    YearlyPayment::factory()->for($other, 'owner')->create(['name' => 'Private other plan']);
+    RecurringExpense::factory()->for($other, 'owner')->create(['name' => 'Private other plan']);
     YearlyPaymentSetting::factory()->for($other, 'owner')->create(['pen_per_usd' => '999']);
-    $before = YearlyPayment::query()->get()->toArray();
+    $before = RecurringExpense::query()->get()->toArray();
     $settings = YearlyPaymentSetting::query()->get()->toArray();
     $token = $owner->createToken('reader', ['financial-data:read'])->plainTextToken;
 
@@ -576,14 +576,14 @@ test('the yearly-payment MCP tool returns the same exact owner plan as the web w
     $this->actingAs($owner)->get(route('yearly_payments.index'))->assertInertia(fn (AssertableInertia $page) => $page->where('plan', $data));
     financialMcp($token, 'tools/call', ['name' => 'get_yearly_payment_plan'])->assertJsonPath('result.structuredContent', $data);
 
-    expect(YearlyPayment::query()->get()->toArray())->toBe($before);
+    expect(RecurringExpense::query()->get()->toArray())->toBe($before);
     expect(YearlyPaymentSetting::query()->get()->toArray())->toBe($settings);
     $this->assertDatabaseCount('transactions', 0);
 });
 
 test('MCP reports missing conversion assumptions and enforces bearer read access for the planner', function () {
     $owner = User::factory()->create();
-    YearlyPayment::factory()->for($owner, 'owner')->create(['currency' => 'USD', 'amount_minor' => 9007199254740993]);
+    RecurringExpense::factory()->for($owner, 'owner')->create(['currency' => 'USD', 'amount_minor' => 9007199254740993]);
     $token = $owner->createToken('reader', ['financial-data:read'])->plainTextToken;
     $denied = $owner->createToken('writer', ['financial-data:write'])->plainTextToken;
 

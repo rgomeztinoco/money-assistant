@@ -14,9 +14,9 @@ use App\Currency;
 use App\DataSources\ReadRecordedCoverage;
 use App\ExactInteger;
 use App\Models\Category;
+use App\Models\RecurringExpense;
 use App\Models\Transaction;
 use App\Models\User;
-use App\Models\YearlyPayment;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Arr;
 
@@ -70,7 +70,7 @@ final class ReadHome
         $upcomingEnd = $today->addDays(90);
         $bills = $this->occurrences->handle($owner, $selectedPeriod->dateTo->max($upcomingEnd));
         $upcoming = collect($bills)->whereNull('transaction_id')->where('due_on', '<=', $upcomingEnd->toDateString());
-        $legacy = YearlyPayment::query()->whereBelongsTo($owner, 'owner')->whereNull('first_due_on')->pluck('id');
+        $legacy = RecurringExpense::query()->whereBelongsTo($owner, 'owner')->whereNull('first_due_on')->pluck('id');
         foreach ($yearly['upcoming_commitments'] as $payment) {
             if ($legacy->contains($payment['id'])) {
                 $upcoming->push(['plan_id' => $payment['id'], 'name' => $payment['name'], 'currency' => $payment['currency'], 'amount_minor' => $payment['amount_minor'], 'due_on' => $payment['next_due_on'], 'status' => 'planned']);

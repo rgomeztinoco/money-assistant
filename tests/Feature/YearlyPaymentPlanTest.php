@@ -1,8 +1,8 @@
 <?php
 
+use App\Models\RecurringExpense;
 use App\Models\Transaction;
 use App\Models\User;
-use App\Models\YearlyPayment;
 use App\Models\YearlyPaymentSetting;
 use Carbon\CarbonImmutable;
 use Inertia\Testing\AssertableInertia as Assert;
@@ -27,8 +27,8 @@ test('an owner can add a yearly payment and see annual and monthly targets', fun
 
 test('editing pausing and resuming preserves the commitment and immediately recalculates aggregate targets', function () {
     $owner = User::factory()->create();
-    $payment = YearlyPayment::factory()->for($owner, 'owner')->create();
-    YearlyPayment::factory()->for($owner, 'owner')->create(['amount_minor' => 1]);
+    $payment = RecurringExpense::factory()->for($owner, 'owner')->create();
+    RecurringExpense::factory()->for($owner, 'owner')->create(['amount_minor' => 1]);
 
     $this->actingAs($owner)->put(route('yearly_payments.update', $payment), [
         'name' => 'Medical estimate', 'amount' => '10.00', 'cushion' => '2.01', 'currency' => 'PEN',
@@ -52,10 +52,10 @@ test('editing pausing and resuming preserves the commitment and immediately reca
 
 test('manual conversion keeps currencies separate and rounds the final annual estimate and monthly recommendation upward', function () {
     $owner = User::factory()->create();
-    YearlyPayment::factory()->for($owner, 'owner')->create(['amount_minor' => 9007199254740993]);
-    YearlyPayment::factory()->for($owner, 'owner')->create(['amount_minor' => 1]);
-    YearlyPayment::factory()->for($owner, 'owner')->create(['currency' => 'USD', 'amount_minor' => 1]);
-    YearlyPayment::factory()->for($owner, 'owner')->paused()->create(['amount_minor' => 1000000]);
+    RecurringExpense::factory()->for($owner, 'owner')->create(['amount_minor' => 9007199254740993]);
+    RecurringExpense::factory()->for($owner, 'owner')->create(['amount_minor' => 1]);
+    RecurringExpense::factory()->for($owner, 'owner')->create(['currency' => 'USD', 'amount_minor' => 1]);
+    RecurringExpense::factory()->for($owner, 'owner')->paused()->create(['amount_minor' => 1000000]);
 
     $this->actingAs($owner)->get(route('yearly_payments.index'))->assertInertia(fn (Assert $page) => $page
         ->where('plan.native_targets.0.annual_target_minor', '9007199254740994')
@@ -86,16 +86,16 @@ test('manual conversion keeps currencies separate and rounds the final annual es
 test('Home shows upcoming active payments in the reporting timezone independently of Transactions and historical filters', function () {
     $this->travelTo(CarbonImmutable::parse('2026-10-09 02:00:00', 'UTC'));
     $owner = User::factory()->create();
-    $today = YearlyPayment::factory()->for($owner, 'owner')->create(['due_month_day' => '10-08']);
-    $lastInShortlist = YearlyPayment::factory()->for($owner, 'owner')->create(['due_month_day' => '11-07']);
-    $sameDate = YearlyPayment::factory()->for($owner, 'owner')->create(['due_month_day' => '10-08']);
-    $firstPastShortlist = YearlyPayment::factory()->for($owner, 'owner')->create(['due_month_day' => '11-08']);
-    $lastOnHome = YearlyPayment::factory()->for($owner, 'owner')->create(['due_month_day' => '01-06']);
+    $today = RecurringExpense::factory()->for($owner, 'owner')->create(['due_month_day' => '10-08']);
+    $lastInShortlist = RecurringExpense::factory()->for($owner, 'owner')->create(['due_month_day' => '11-07']);
+    $sameDate = RecurringExpense::factory()->for($owner, 'owner')->create(['due_month_day' => '10-08']);
+    $firstPastShortlist = RecurringExpense::factory()->for($owner, 'owner')->create(['due_month_day' => '11-08']);
+    $lastOnHome = RecurringExpense::factory()->for($owner, 'owner')->create(['due_month_day' => '01-06']);
     foreach (['10-07', null, '01-07'] as $due) {
-        YearlyPayment::factory()->for($owner, 'owner')->create(['due_month_day' => $due]);
+        RecurringExpense::factory()->for($owner, 'owner')->create(['due_month_day' => $due]);
     }
-    YearlyPayment::factory()->for($owner, 'owner')->paused()->create(['due_month_day' => '10-08']);
-    YearlyPayment::factory()->create(['due_month_day' => '10-08']);
+    RecurringExpense::factory()->for($owner, 'owner')->paused()->create(['due_month_day' => '10-08']);
+    RecurringExpense::factory()->create(['due_month_day' => '10-08']);
 
     $this->actingAs($owner)->get(route('home', ['period' => 'month', 'anchor' => '2020-01-01', 'currency' => 'USD']))
         ->assertInertia(fn (Assert $page) => $page
@@ -122,7 +122,7 @@ test('Home shows upcoming active payments in the reporting timezone independentl
 test('empty and all-paused plans have zero targets without requiring an exchange rate', function (bool $paused) {
     $owner = User::factory()->create();
     if ($paused) {
-        YearlyPayment::factory()->for($owner, 'owner')->paused()->create(['currency' => 'USD']);
+        RecurringExpense::factory()->for($owner, 'owner')->paused()->create(['currency' => 'USD']);
     }
 
     $this->actingAs($owner)->get(route('yearly_payments.index'))->assertInertia(fn (Assert $page) => $page
@@ -143,7 +143,7 @@ test('invalid yearly payment inputs return useful feedback without saving', func
         'name' => 'Insurance', 'amount' => '2400.00', 'currency' => 'PEN', $field => $value,
     ])->assertSessionHasErrors([$field => $message]);
 
-    $this->assertDatabaseCount('yearly_payments', 0);
+    $this->assertDatabaseCount('recurring_expenses', 0);
 })->with([
     'missing name' => ['name', null, 'The name field is required.'],
     'blank name' => ['name', '   ', 'The name field is required.'],
@@ -176,7 +176,7 @@ test('invalid manual rates cannot change the saved assumption', function (mixed 
 test('yearly payment reads and writes isolate owners and require authentication', function () {
     $owner = User::factory()->create();
     $other = User::factory()->create();
-    $private = YearlyPayment::factory()->for($other, 'owner')->create(['name' => 'Private insurance']);
+    $private = RecurringExpense::factory()->for($other, 'owner')->create(['name' => 'Private insurance']);
     $setting = YearlyPaymentSetting::factory()->for($other, 'owner')->create(['pen_per_usd' => '999']);
 
     $this->get(route('yearly_payments.index'))->assertRedirect(route('login'));
@@ -193,7 +193,7 @@ test('yearly payment reads and writes isolate owners and require authentication'
 
     expect($private->fresh())->name->toBe('Private insurance')->is_active->toBeTrue();
     expect($setting->fresh()->pen_per_usd)->toBe('999');
-    $this->assertDatabaseHas('yearly_payments', ['user_id' => $owner->id, 'name' => 'My payment']);
+    $this->assertDatabaseHas('recurring_expenses', ['user_id' => $owner->id, 'name' => 'My payment']);
     $this->assertDatabaseHas('yearly_payment_settings', ['user_id' => $owner->id, 'pen_per_usd' => '3']);
 });
 
@@ -204,7 +204,7 @@ test('planning changes including due dates never alter confirmed Transactions or
     Transaction::factory()->for($owner, 'owner')->income()->pen()->create(['amount_minor' => 5000, 'occurred_on' => '2026-10-02']);
     Transaction::factory()->for($owner, 'owner')->transfer()->pen()->create(['amount_minor' => 2000, 'occurred_on' => '2026-10-03', 'direction' => 'debit', 'transfer_purpose' => 'savings']);
     $before = Transaction::query()->get()->toArray();
-    $payment = YearlyPayment::factory()->for($owner, 'owner')->create();
+    $payment = RecurringExpense::factory()->for($owner, 'owner')->create();
 
     $this->actingAs($owner)->put(route('yearly_payments.update', $payment), ['name' => 'Insurance', 'amount' => '2400', 'currency' => 'PEN', 'due_month_day' => '10-08'])->assertRedirect();
     $this->put(route('yearly_payments.state.update', $payment), ['is_active' => false])->assertRedirect();
@@ -233,7 +233,7 @@ test('planning changes including due dates never alter confirmed Transactions or
 
 test('conversion rounds the aggregate rather than each payment', function () {
     $owner = User::factory()->create();
-    YearlyPayment::factory()->count(2)->for($owner, 'owner')->create(['amount_minor' => 1, 'currency' => 'USD']);
+    RecurringExpense::factory()->count(2)->for($owner, 'owner')->create(['amount_minor' => 1, 'currency' => 'USD']);
     YearlyPaymentSetting::factory()->for($owner, 'owner')->create(['pen_per_usd' => '3.5']);
 
     $this->actingAs($owner)->get(route('yearly_payments.index'))->assertInertia(fn (Assert $page) => $page
@@ -245,7 +245,7 @@ test('conversion rounds the aggregate rather than each payment', function () {
 
 test('invalid edits and state changes leave the stored commitment intact', function () {
     $owner = User::factory()->create();
-    $payment = YearlyPayment::factory()->for($owner, 'owner')->create(['name' => 'Insurance']);
+    $payment = RecurringExpense::factory()->for($owner, 'owner')->create(['name' => 'Insurance']);
     $before = $payment->toArray();
 
     $this->actingAs($owner)->put(route('yearly_payments.update', $payment), ['name' => 'Changed', 'amount' => '0', 'currency' => 'PEN'])

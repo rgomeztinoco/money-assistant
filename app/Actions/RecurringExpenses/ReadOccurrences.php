@@ -3,10 +3,10 @@
 namespace App\Actions\RecurringExpenses;
 
 use App\MerchantNormalizer;
-use App\Models\RecurringOccurrence;
+use App\Models\RecurringExpense;
+use App\Models\RecurringExpenseOccurrence;
 use App\Models\Transaction;
 use App\Models\User;
-use App\Models\YearlyPayment;
 use App\TransactionKind;
 use Carbon\CarbonImmutable;
 
@@ -14,13 +14,13 @@ final class ReadOccurrences
 {
     public function __construct(private MerchantNormalizer $normalizer) {}
 
-    public function preserveMatches(User $owner, YearlyPayment $payment): void
+    public function preserveMatches(User $owner, RecurringExpense $payment): void
     {
         $today = CarbonImmutable::now(config('app.reporting_timezone'));
         foreach ($this->handle($owner, $today) as $bill) {
             if ($bill['plan_id'] === $payment->id && $bill['transaction_id']) {
-                RecurringOccurrence::query()->updateOrCreate([
-                    'yearly_payment_id' => $payment->id,
+                RecurringExpenseOccurrence::query()->updateOrCreate([
+                    'recurring_expense_id' => $payment->id,
                     'scheduled_on' => $bill['scheduled_on'],
                 ], ['transaction_id' => $bill['transaction_id']]);
             }
@@ -29,12 +29,12 @@ final class ReadOccurrences
 
     public function handle(User $owner, CarbonImmutable $through, bool $withChoices = false): array
     {
-        $plans = YearlyPayment::query()->whereBelongsTo($owner, 'owner')->whereNotNull('first_due_on')->get();
+        $plans = RecurringExpense::query()->whereBelongsTo($owner, 'owner')->whereNotNull('first_due_on')->get();
         if ($plans->isEmpty()) {
             return [];
         }
         $today = now(config('app.reporting_timezone'))->toDateString();
-        $decisions = RecurringOccurrence::query()->whereIn('yearly_payment_id', $plans->modelKeys())->get()->groupBy('yearly_payment_id');
+        $decisions = RecurringExpenseOccurrence::query()->whereIn('recurring_expense_id', $plans->modelKeys())->get()->groupBy('recurring_expense_id');
         $bills = [];
         foreach ($plans as $plan) {
             $changes = $decisions->get($plan->id, collect())->keyBy('scheduled_on');
@@ -61,8 +61,8 @@ final class ReadOccurrences
             ->where(function ($q) use ($bills) {
                 $q->where('occurred_on', '>=', CarbonImmutable::parse(min(array_column($bills, 'due_on')))->subDays(3)->toDateString())
                     ->orWhereIn('id', array_filter(array_column($bills, 'transaction_id')));
-            })->orderByDesc('occurred_on')->get(['id', 'description', 'currency', 'amount_minor', 'occurred_on', 'yearly_payment_id'])->keyBy('id');
-        $reserved = RecurringOccurrence::query()->whereIn('transaction_id', $charges->modelKeys())->pluck('transaction_id')->flip();
+            })->orderByDesc('occurred_on')->get(['id', 'description', 'currency', 'amount_minor', 'occurred_on', 'recurring_expense_id'])->keyBy('id');
+        $reserved = RecurringExpenseOccurrence::query()->whereIn('transaction_id', $charges->modelKeys())->pluck('transaction_id')->flip();
         $byMerchant = [];
         foreach ($charges as $charge) {
             $key = $this->normalizer->normalizeOrNull($charge->description);
@@ -78,7 +78,7 @@ final class ReadOccurrences
             }
             $key = $this->normalizer->normalizeOrNull($bill['merchant']);
             foreach ($byMerchant[$key] ?? [] as $charge) {
-                if ($charge->currency->value !== $bill['currency'] || ($charge->yearly_payment_id && $charge->yearly_payment_id !== $bill['plan_id']) || $due->diffInDays($charge->occurred_on, absolute: true) > 3) {
+                if ($charge->currency->value !== $bill['currency'] || ($charge->recurring_expense_id && $charge->recurring_expense_id !== $bill['plan_id']) || $due->diffInDays($charge->occurred_on, absolute: true) > 3) {
                     continue;
                 }
                 $claims[$charge->id] = ($claims[$charge->id] ?? 0) + 1;
