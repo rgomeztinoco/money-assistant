@@ -2,7 +2,9 @@
 
 namespace App\Actions\Home;
 
+use App\Actions\Budgets\ReadBudgets;
 use App\Actions\Debts\ReadDebts;
+use App\Actions\RecurringExpenses\ReadOccurrences;
 use App\Actions\Reporting\EquivalentPeriods;
 use App\Actions\Reporting\NetSpendingAllocation;
 use App\Actions\Reporting\ReadPeriodSummary;
@@ -14,6 +16,7 @@ use App\ExactInteger;
 use App\Models\Category;
 use App\Models\Transaction;
 use App\Models\User;
+use App\Models\YearlyPayment;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Arr;
 
@@ -34,16 +37,14 @@ final class ReadHome
 {
     public function __construct(
         private ReadDebts $readDebts,
+        private ReadBudgets $budgets,
+        private ReadOccurrences $occurrences,
         private ReadPeriodSummary $readPeriodSummary,
         private NetSpendingAllocation $netSpendingAllocation,
         private ReadRecordedCoverage $readRecordedCoverage,
         private ReadYearlyPaymentPlan $readYearlyPaymentPlan,
     ) {}
 
-    /**
-     * @param  array{currency?: string, period?: string, anchor?: string, preset?: string, date_from?: string, date_to?: string}  $filters
-     * @return array{currency_filter: string|null, period: array{unit: string, anchor: string, date_from: string, date_to: string}, primary: Briefing|null, secondary: Briefing|null, today: string, debt_summary: array<string, mixed>, yearly_payment_plan: Plan}
-     */
     public function handle(User $owner, array $filters = []): array
     {
         $currencyFilter = isset($filters['currency'])
@@ -65,14 +66,32 @@ final class ReadHome
             $currencies,
         )));
 
+        $yearly = $this->readYearlyPaymentPlan->handle($owner, upcomingDays: 90);
+        $upcomingEnd = $today->addDays(90);
+        $bills = $this->occurrences->handle($owner, $selectedPeriod->dateTo->max($upcomingEnd));
+        $upcoming = collect($bills)->whereNull('transaction_id')->where('due_on', '<=', $upcomingEnd->toDateString());
+        $legacy = YearlyPayment::query()->whereBelongsTo($owner, 'owner')->whereNull('first_due_on')->pluck('id');
+        foreach ($yearly['upcoming_commitments'] as $payment) {
+            if ($legacy->contains($payment['id'])) {
+                $upcoming->push(['plan_id' => $payment['id'], 'name' => $payment['name'], 'currency' => $payment['currency'], 'amount_minor' => $payment['amount_minor'], 'due_on' => $payment['next_due_on'], 'status' => 'planned']);
+            }
+        }
+        $snapshots = [];
+        foreach ($currencies as $currency) {
+            $snapshots[] = $this->budgets->snapshot($owner, $currency, $selectedPeriod, $bills);
+
+        }
+
         return [
+            'budget_snapshots' => $snapshots,
+            'upcoming_bills' => $upcoming->when($currencyFilter, fn ($rows) => $rows->where('currency', $currencyFilter?->value))->sortBy('due_on')->values()->all(),
             'debt_summary' => $this->readDebts->summary($owner),
             'currency_filter' => $currencyFilter?->value,
             'period' => $selectedPeriod->data(),
             'primary' => $briefings[0] ?? null,
             'secondary' => $briefings[1] ?? null,
             'today' => $today->toDateString(),
-            'yearly_payment_plan' => $this->readYearlyPaymentPlan->handle($owner, upcomingDays: 90),
+            'yearly_payment_plan' => $yearly,
         ];
     }
 

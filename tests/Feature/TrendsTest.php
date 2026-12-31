@@ -519,3 +519,12 @@ test('Trends validates custom date ranges', function (array $query, array $error
         ['date_to'],
     ],
 ]);
+
+test('both views keep six findings even when the same charges lead each ranking', function () {
+    $this->travelTo(CarbonImmutable::parse('2026-08-22 15:00:00 UTC'));
+    $owner = User::factory()->create();
+    foreach (range(1, 7) as $i) {
+        Transaction::factory()->for($owner, 'owner')->spending()->pen()->create(['category_id' => Category::factory()->for($owner, 'owner')->create()->id, 'occurred_on' => '2026-08-10', 'description' => 'Shop '.chr(64 + $i), 'amount_minor' => 100 * $i]);
+    }
+    $this->actingAs($owner)->get('/trends')->assertInertia(fn (Assert $page) => $page->has('findings', 12)->where('findings.0.current_total_minor', '700')->where('findings.11.current_total_minor', '200'));
+});

@@ -1,20 +1,38 @@
 import { Link } from '@inertiajs/react';
-import { ArrowDownRight, ArrowRight, ArrowUpRight } from 'lucide-react';
+import {
+    ArrowLeft,
+    ArrowDownRight,
+    ArrowRight,
+    ArrowUpRight,
+} from 'lucide-react';
+import { useRef, useState } from 'react';
+import type { ReactNode } from 'react';
+import {
+    Bar,
+    BarChart,
+    CartesianGrid,
+    Cell,
+    ReferenceLine,
+    XAxis,
+} from 'recharts';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
-import { useReportView } from '@/hooks/use-report-view';
+import { ChartContainer, ChartTooltip } from '@/components/ui/chart';
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import {
+    formatCompactMonthYear,
+    formatContextualDate,
+    formatDateRange,
+} from '@/lib/date-presentation';
 import { formatMinorUnits } from '@/lib/format-minor-units';
 import {
     categoryBreakdownUrl,
     periodBreakdownUrl,
 } from '@/lib/transaction-filter-url';
 import { cn } from '@/lib/utils';
-import type { Currency } from '@/types';
-import type { Finding, Period, TrendReport } from './types';
 
-const ledgerColumns =
-    'grid-cols-[repeat(3,minmax(0,1fr))_2rem] md:grid-cols-[minmax(7.5rem,1.2fr)_repeat(3,minmax(4.5rem,.65fr))_minmax(4.5rem,.6fr)_minmax(4.5rem,.7fr)_3.5rem]';
+import type { ComparisonPeriod, Finding, Period, TrendReport } from './types';
 
 function absoluteAmount(amount: string): string {
     return amount.startsWith('-') ? amount.slice(1) : amount;
@@ -146,231 +164,300 @@ function TrendSparkline({ finding }: { finding: Finding }) {
 }
 
 export function ChangeLedger({
-    currencyFilter,
-    period,
     reports,
+    period,
+    comparisons,
+    today,
+    children,
 }: {
-    currencyFilter: Currency | null;
-    period: Period;
     reports: TrendReport[];
+    period: Period;
+    comparisons: ComparisonPeriod[];
+    today: string;
+    children: ReactNode;
 }) {
-    const [scope, setScope] = useReportView(
-        ['all', 'category', 'merchant'] as const,
-        'all',
-    );
-    const findings = reports.flatMap((report) => report.findings);
-    const hasActivity = reports.some((report) => report.summary !== null);
-    const ledgerSegment = currencyFilter?.toLowerCase() ?? 'all';
-    const visibleFindings = findings.filter(
-        (finding) => scope === 'all' || finding.kind === scope,
-    );
+    const [kind, setKind] = useState('category');
+    const [selected, setSelected] = useState<string | null>(null);
+    const rows = reports
+        .flatMap((report) => report.findings)
+        .filter((item) => item.kind === kind);
+    const active = rows.find((row) => findingIdentity(row) === selected);
+    const hasActivity = reports.some((r) => r.summary !== null);
+    const detail = useRef<HTMLDivElement>(null);
 
     return (
-        <Card
-            className="flex min-h-0 min-w-0 flex-col gap-0 overflow-hidden py-0 xl:h-full"
-            data-test={`trends-ledger-${ledgerSegment}`}
-        >
-            <div
-                className="flex shrink-0 flex-col gap-3 border-b p-4 sm:flex-row sm:items-center sm:justify-between"
-                data-test="trends-ledger-header"
+        <>
+            <Card
+                className="min-h-0 min-w-0 gap-3 overflow-hidden py-4"
+                data-test="trends-changes"
             >
-                <div className="flex items-center gap-2">
-                    <h2 className="type-section-title">Changes by impact</h2>
-                    <Badge variant="outline">{currencyFilter ?? 'All'}</Badge>
-                    <Badge variant="secondary">{visibleFindings.length}</Badge>
+                <div className="grid gap-3 px-4">
+                    <div className="flex items-center justify-between gap-2">
+                        <h2 className="type-section-title">Spending changes</h2>
+                        <Badge variant="secondary">{rows.length}</Badge>
+                    </div>
+                    <Tabs
+                        value={kind}
+                        onValueChange={(v) => {
+                            setKind(v);
+                            setSelected(null);
+                        }}
+                    >
+                        <TabsList
+                            className="w-full"
+                            aria-label="Group spending changes"
+                        >
+                            <TabsTrigger value="category">
+                                Categories
+                            </TabsTrigger>
+                            <TabsTrigger value="merchant">
+                                Merchants
+                            </TabsTrigger>
+                        </TabsList>
+                    </Tabs>
+                    <p className="type-meta">
+                        Largest changes from the median of six prior periods, by
+                        currency.
+                    </p>
                 </div>
                 <div
-                    className="flex flex-wrap gap-1"
-                    aria-label="Filter change ledger"
+                    className="min-h-0 overflow-y-auto px-2 max-xl:max-h-80"
+                    data-test="trends-changes-list"
                 >
-                    {(
-                        [
-                            ['all', 'All'],
-                            ['category', 'Categories'],
-                            ['merchant', 'Merchants'],
-                        ] as const
-                    ).map(([value, label]) => (
-                        <Button
-                            key={value}
+                    {!rows.length && (
+                        <p className="p-4 type-subtitle">
+                            {hasActivity
+                                ? 'No material findings for this view.'
+                                : 'No activity in this period.'}
+                        </p>
+                    )}
+                    {rows.map((row) => (
+                        <button
                             type="button"
-                            size="sm"
-                            variant={scope === value ? 'secondary' : 'ghost'}
-                            aria-pressed={scope === value}
-                            data-test={`trends-${ledgerSegment}-filter-${value}`}
-                            onClick={() => setScope(value)}
+                            key={findingIdentity(row)}
+                            aria-pressed={active === row}
+                            data-test={'trend-select-' + findingTestId(row)}
+                            className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-lg p-3 text-left text-sm hover:bg-muted aria-pressed:bg-muted sm:grid-cols-[minmax(0,1fr)_auto_auto]"
+                            onClick={() => {
+                                setSelected(
+                                    active === row
+                                        ? null
+                                        : findingIdentity(row),
+                                );
+
+                                if (
+                                    !window.matchMedia('(min-width:1280px)')
+                                        .matches
+                                ) {
+                                    requestAnimationFrame(() =>
+                                        detail.current?.scrollIntoView({
+                                            block: 'start',
+                                        }),
+                                    );
+                                }
+                            }}
                         >
-                            {label}
-                        </Button>
+                            <span className="grid min-w-0 gap-1">
+                                <span
+                                    className="truncate font-medium"
+                                    title={findingName(row)}
+                                >
+                                    {findingName(row)}
+                                </span>
+                                <span className="type-meta">
+                                    {formatMinorUnits(
+                                        row.current_total_minor,
+                                        row.currency,
+                                    )}{' '}
+                                    spent
+                                </span>
+                            </span>
+                            <span className="hidden sm:block">
+                                <TrendSparkline finding={row} />
+                            </span>
+                            <FindingChange finding={row} />
+                        </button>
                     ))}
                 </div>
-            </div>
-
+            </Card>
             <div
-                className="min-h-0 flex-1 overflow-y-auto"
-                data-test="trends-ledger-scroll"
+                className="min-h-0 min-w-0 scroll-mt-16"
+                ref={detail}
+                data-test="trends-detail"
             >
-                {!hasActivity ? (
-                    <div className="grid justify-items-center gap-2 p-8 text-center">
-                        <p className="font-medium">
-                            {currencyFilter === null
-                                ? 'No activity'
-                                : `No ${currencyFilter} activity`}
-                        </p>
-                        <p className="type-body text-muted-foreground">
-                            Nothing was recorded in this period.
-                        </p>
-                    </div>
-                ) : visibleFindings.length === 0 ? (
-                    <div className="grid justify-items-center gap-2 p-8 text-center">
-                        <p className="font-medium">No material findings</p>
-                        <p className="max-w-md type-body text-muted-foreground">
-                            No material{' '}
-                            {scope === 'all' ? 'Category or merchant' : scope}{' '}
-                            change appears in this comparison.
-                        </p>
-                    </div>
+                {active ? (
+                    <FindingDetail
+                        finding={active}
+                        period={period}
+                        comparisons={comparisons}
+                        today={today}
+                        clear={() => setSelected(null)}
+                    />
                 ) : (
-                    <>
-                        <div
-                            className={cn(
-                                'sticky top-0 z-10 hidden items-center gap-2 border-b bg-background px-4 py-2 type-row font-medium md:grid',
-                                ledgerColumns,
-                            )}
-                            data-test="trends-ledger-column-header"
-                            aria-hidden="true"
-                        >
-                            <span>Category / merchant</span>
-                            <span className="text-right">This period</span>
-                            <span className="text-right">Median</span>
-                            <span className="text-right">Change</span>
-                            <span className="text-right">Frequency</span>
-                            <span className="text-center">Trend</span>
-                            <span className="text-center">Actions</span>
-                        </div>
-
-                        <ol>
-                            {visibleFindings.map((finding) => {
-                                const testId = findingTestId(finding);
-
-                                return (
-                                    <li
-                                        key={findingIdentity(finding)}
-                                        className={cn(
-                                            'grid items-center gap-x-2 gap-y-3 border-b px-4 py-3 type-row last:border-b-0',
-                                            ledgerColumns,
-                                        )}
-                                    >
-                                        <span className="col-span-4 row-start-1 min-w-0 md:col-span-1 md:row-auto">
-                                            <span className="block truncate">
-                                                {findingName(finding)}
-                                            </span>
-                                            <span className="block type-meta">
-                                                {finding.kind === 'category'
-                                                    ? 'Category'
-                                                    : 'Merchant'}
-                                                {currencyFilter === null &&
-                                                    ` · ${finding.currency}`}
-                                            </span>
-                                            {finding.unusual_transaction !==
-                                                null && (
-                                                <span className="block truncate type-meta">
-                                                    Unusual:{' '}
-                                                    {
-                                                        finding
-                                                            .unusual_transaction
-                                                            .description
-                                                    }{' '}
-                                                    ·{' '}
-                                                    {formatMinorUnits(
-                                                        finding
-                                                            .unusual_transaction
-                                                            .amount_minor,
-                                                        finding.currency,
-                                                    )}
-                                                </span>
-                                            )}
-                                        </span>
-                                        <span className="col-start-1 row-start-2 min-w-0 md:col-start-2 md:row-auto md:text-right">
-                                            <span className="block type-meta md:hidden">
-                                                This period
-                                            </span>
-                                            <span className="block truncate tabular-nums">
-                                                {formatMinorUnits(
-                                                    finding.current_total_minor,
-                                                    finding.currency,
-                                                )}
-                                            </span>
-                                        </span>
-                                        <span className="col-start-2 row-start-2 min-w-0 text-right md:col-start-3 md:row-auto">
-                                            <span className="block type-meta md:hidden">
-                                                Median
-                                            </span>
-                                            <span className="block truncate text-muted-foreground tabular-nums">
-                                                {formatMinorUnits(
-                                                    finding.typical_total_minor,
-                                                    finding.currency,
-                                                )}
-                                            </span>
-                                        </span>
-                                        <span className="col-start-3 row-start-2 min-w-0 text-right md:col-start-4 md:row-auto">
-                                            <span className="block type-meta md:hidden">
-                                                Change
-                                            </span>
-                                            <FindingChange finding={finding} />
-                                        </span>
-                                        <span
-                                            className="col-span-2 col-start-1 row-start-3 tabular-nums md:col-span-1 md:col-start-5 md:row-auto md:text-right"
-                                            data-test={`trend-frequency-${testId}`}
-                                            title="Transactions this period versus the average of the previous six periods"
-                                        >
-                                            <span className="type-meta md:sr-only">
-                                                Frequency{' '}
-                                            </span>
-                                            {finding.current_transaction_count}
-                                            <span className="text-muted-foreground">
-                                                {' '}
-                                                vs{' '}
-                                                {
-                                                    finding.typical_transaction_count
-                                                }
-                                            </span>
-                                        </span>
-                                        <span className="col-span-2 col-start-3 row-start-3 justify-self-end md:col-span-1 md:col-start-6 md:row-auto md:justify-self-center">
-                                            <TrendSparkline finding={finding} />
-                                        </span>
-                                        <Button
-                                            asChild
-                                            size="icon"
-                                            variant="ghost"
-                                            className="col-start-4 row-start-2 size-8 justify-self-end md:col-start-7 md:row-auto"
-                                        >
-                                            <Link
-                                                href={findingUrl(
-                                                    finding,
-                                                    period,
-                                                )}
-                                                data-test={`trend-breakdown-${testId}`}
-                                                aria-label={`Open ${findingName(finding)} in Breakdown`}
-                                            >
-                                                <ArrowRight />
-                                            </Link>
-                                        </Button>
-                                    </li>
-                                );
-                            })}
-                        </ol>
-                    </>
+                    children
                 )}
             </div>
+        </>
+    );
+}
 
-            <p
-                className="shrink-0 border-t p-4 type-meta"
-                data-test="trends-ledger-note"
-            >
-                Median spending averages the middle two totals from the previous
-                six equivalent periods. Category and merchant views overlap.
-                Their changes should not be added together.
-            </p>
+function FindingDetail({
+    finding,
+    period,
+    comparisons,
+    today,
+    clear,
+}: {
+    finding: Finding;
+    period: Period;
+    comparisons: ComparisonPeriod[];
+    today: string;
+    clear: () => void;
+}) {
+    const money = (value: string) => formatMinorUnits(value, finding.currency);
+    const count = finding.current_transaction_count;
+    const ranges = [...comparisons].reverse().concat({
+        date_from: period.date_from,
+        date_to: period.date_to > today ? today : period.date_to,
+    });
+    const data = ranges.map(({ date_from, date_to }, i) => ({
+        label:
+            period.unit === 'month'
+                ? formatCompactMonthYear(date_from).split(' ')[0]
+                : formatContextualDate(date_from),
+        range: formatDateRange(date_from, date_to),
+        amount: Number(finding.period_totals_minor[i]),
+        display: money(finding.period_totals_minor[i]),
+    }));
+    const unusual = finding.unusual_transaction;
+
+    return (
+        <Card className="h-full min-h-0 min-w-0 gap-4 overflow-hidden p-4 sm:p-6">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="min-w-0 truncate text-xl font-semibold">
+                    {findingName(finding)}
+                </h2>
+                <Button size="sm" variant="outline" onClick={clear}>
+                    <ArrowLeft />
+                    Total spending
+                </Button>
+            </div>
+            <div>
+                <div className="flex flex-wrap items-center gap-3">
+                    <span className="text-2xl font-semibold tabular-nums">
+                        {money(finding.current_total_minor)}
+                    </span>
+                    <FindingChange finding={finding} />
+                </div>
+                <p className="mt-1 type-subtitle">
+                    {data.at(-1)?.range} · Median{' '}
+                    {money(finding.typical_total_minor)} for the same span in
+                    prior periods
+                </p>
+            </div>
+            <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
+                <ChartContainer
+                    config={{
+                        amount: {
+                            label: 'Net spending',
+                            color: 'var(--chart-2)',
+                        },
+                    }}
+                    className="h-56 w-full min-w-0 xl:min-h-48 xl:flex-1"
+                    role="img"
+                    aria-label={data
+                        .map((d) => d.range + ' ' + d.display)
+                        .join(', ')}
+                >
+                    <BarChart
+                        data={data}
+                        margin={{ top: 18, left: 5, right: 5 }}
+                    >
+                        <CartesianGrid vertical={false} />
+                        <XAxis
+                            dataKey="label"
+                            tickLine={false}
+                            axisLine={false}
+                            tickMargin={8}
+                        />
+                        <ReferenceLine y={0} stroke="var(--border)" />
+                        <ChartTooltip
+                            content={({ active, payload }) =>
+                                active && payload?.length ? (
+                                    <div className="rounded-lg border bg-background p-3 text-sm shadow">
+                                        {payload[0].payload.range}
+                                        <div className="font-semibold">
+                                            {payload[0].payload.display}
+                                        </div>
+                                    </div>
+                                ) : null
+                            }
+                        />
+                        <Bar
+                            dataKey="amount"
+                            maxBarSize={58}
+                            radius={4}
+                            isAnimationActive={false}
+                        >
+                            {data.map((d, i) => (
+                                <Cell
+                                    key={d.range}
+                                    fill={
+                                        i !== data.length - 1
+                                            ? 'var(--muted-foreground)'
+                                            : finding.change_minor.startsWith(
+                                                    '-',
+                                                )
+                                              ? 'var(--chart-2)'
+                                              : 'var(--chart-1)'
+                                    }
+                                    fillOpacity={
+                                        i === data.length - 1 ? 1 : 0.32
+                                    }
+                                />
+                            ))}
+                        </Bar>
+                    </BarChart>
+                </ChartContainer>
+                <div className="grid gap-2 border-t pt-4 text-sm">
+                    <p data-test={'trend-frequency-' + findingTestId(finding)}>
+                        {count} {count === 1 ? 'transaction' : 'transactions'}{' '}
+                        this period, compared with{' '}
+                        {finding.typical_transaction_count} on average.
+                        {count > 0 &&
+                            ' Average amount ' +
+                                money(
+                                    String(
+                                        BigInt(finding.current_total_minor) /
+                                            BigInt(count),
+                                    ),
+                                ) +
+                                '.'}
+                    </p>
+                    {unusual && (
+                        <p className="break-words">
+                            Unusually large transaction ·{' '}
+                            <strong>{unusual.description}</strong> ·{' '}
+                            {money(unusual.amount_minor)}
+                        </p>
+                    )}
+                    <Button
+                        asChild
+                        size="sm"
+                        variant="outline"
+                        className="mt-1 w-fit"
+                    >
+                        <Link
+                            href={findingUrl(finding, period)}
+                            data-test={
+                                'trend-breakdown-' + findingTestId(finding)
+                            }
+                        >
+                            View transactions <ArrowRight />
+                        </Link>
+                    </Button>
+                </div>
+            </div>
         </Card>
     );
 }

@@ -50,11 +50,11 @@ test('recurring expense forms add edit pause resume and update the planning assu
         ->screenshot(filename: 'yearly-payments-desktop');
 
     $page->click('Home')
-        ->assertSee('Yearly payments coming up')
+        ->assertSee('Upcoming bills')
         ->assertSee('Medical estimate')
         ->assertNoJavaScriptErrors()
         ->screenshot(filename: 'yearly-payments-home')
-        ->click('Manage yearly payments')
+        ->click('Manage bills')
         ->assertSeeIn('[role="tab"][aria-selected="true"]:has-text("Active")', '1');
 
     $this->assertDatabaseHas('yearly_payments', ['user_id' => $owner->id, 'name' => 'Medical estimate', 'amount_minor' => 120000, 'cushion_minor' => 12000, 'is_active' => true]);

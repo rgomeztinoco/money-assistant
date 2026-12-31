@@ -1,8 +1,10 @@
 <?php
 
+use App\Models\Budget;
 use App\Models\Category;
 use App\Models\Transaction;
 use App\Models\User;
+use App\Models\YearlyPayment;
 use Carbon\CarbonImmutable;
 
 beforeEach(function () {
@@ -45,6 +47,9 @@ test('Home keeps the Pulse focused and every claim drills into Breakdown', funct
         'amount_minor' => 2_500,
         'description' => 'Current USD purchase',
     ]);
+
+    Budget::factory()->for($owner, 'owner')->create(['category_id' => $food->id, 'currency' => 'PEN', 'month' => '2026-08', 'limit_minor' => 10000]);
+    YearlyPayment::factory()->for($owner, 'owner')->create(['category_id' => $food->id, 'currency' => 'PEN', 'frequency' => 'monthly', 'first_due_on' => '2026-08-25', 'name' => 'Meal delivery', 'amount_minor' => 2500]);
     $this->actingAs($owner);
 
     $page = visit('/');
@@ -58,10 +63,12 @@ test('Home keeps the Pulse focused and every claim drills into Breakdown', funct
             'main [data-test="home-context-bar"] [data-test="reporting-currency-all"]',
         )
         ->assertPresent('[data-test="home-overview-card"]')
-        ->assertPresent('[data-test="home-signals-card"]')
-        ->assertPresent(
-            '[data-test="home-signals-card"] [data-test="home-coverage"]',
-        )
+
+        ->assertPresent('[data-test="home-budget"]')
+        ->assertPresent('[data-test="home-overview-card"] [data-test="home-coverage"]')
+        ->assertSeeIn('[data-test="home-budget"] h3', 'S/ 35.00 left')
+        ->assertSee('S/ 25.00 planned')
+        ->assertSeeIn('[data-test="home-upcoming"] > div:nth-child(2)', 'Meal delivery')
         ->assertNotPresent(
             '[data-test="home-context-bar"] [data-test="home-coverage"]',
         )
@@ -69,7 +76,7 @@ test('Home keeps the Pulse focused and every claim drills into Breakdown', funct
         ->assertSee('Net Spending')
         ->assertSee('Income')
         ->assertSee('Moved to Savings')
-        ->assertSee('Behind the change')
+        ->assertDontSee('Behind the change')
         ->assertPresent('[data-test="home-spending-chart"]')
         ->assertPresent('[data-test="home-today-marker"]')
         ->assertAttribute(
@@ -82,9 +89,6 @@ test('Home keeps the Pulse focused and every claim drills into Breakdown', funct
             'aria-label',
             'Cumulative Net Spending in August 2026 compared with 1 Jul – 22 Jul 2026 for PEN and USD. Observed through 22 Aug; future dates have no values.',
         )
-        ->assertPresent('[data-test="home-pen-signal-0"]')
-        ->assertPresent('[data-test="home-signal-currency-pen"]')
-        ->assertPresent('[data-test="home-signal-currency-usd"]')
         ->assertSee('Food')
         ->assertSee('1 Transaction needs review')
         ->assertSeeIn('[data-test="home-overview-card"]', 'S/ 45.00')
@@ -94,53 +98,14 @@ test('Home keeps the Pulse focused and every claim drills into Breakdown', funct
         ->assertSeeIn('[data-test="home-spending-chart"]', 'USD · Current')
         ->assertSeeIn('[data-test="home-spending-chart"]', 'USD · Previous')
         ->assertSeeIn('[data-test="home-spending-chart"]', 'Today')
-        ->click('[data-test="home-signal-currency-usd"]')
-        ->assertPresent('[data-test="home-usd-signal-0"]')
-        ->assertSeeIn(
-            '[data-test="home-usd-signal-evidence"]',
-            'Current USD purchase',
-        )
-        ->assertSeeIn(
-            '[data-test="home-usd-signal-evidence"]',
-            'Previous USD purchase',
-        )
+
+        ->resize(1360, 850)
+        ->screenshot(filename: 'home-budget-bills')
         ->assertScript(<<<'JS'
             (() => {
-                const overview = document.querySelector('[data-test="home-overview-card"]');
-                const signals = document.querySelector('[data-test="home-signals-card"]');
-                const chart = document.querySelector('[data-test="home-spending-chart"]');
-                const coverage = document.querySelector('[data-test="home-coverage-panel"]');
-                const debts = document.querySelector('[data-test="home-debt-summary"]');
-                const usdList = document.querySelector('[data-test="home-usd-signal-list"]');
-                const usdEvidence = document.querySelector('[data-test="home-usd-signal-evidence"]');
-
-                if (
-                    overview === null || signals === null
-                    || chart === null || coverage === null || debts === null
-                    || usdList === null || usdEvidence === null
-                ) {
-                    return false;
-                }
-
-                const overviewBounds = overview.getBoundingClientRect();
-                const signalsBounds = signals.getBoundingClientRect();
-                const chartBounds = chart.getBoundingClientRect();
-                const coverageBounds = coverage.getBoundingClientRect();
-                const usdListBounds = usdList.getBoundingClientRect();
-                const usdEvidenceBounds = usdEvidence.getBoundingClientRect();
-
-                const debtBounds = debts.getBoundingClientRect();
-
-                return document.documentElement.scrollHeight <= window.innerHeight + 1
-                    && debtBounds.top >= signalsBounds.bottom
-                    && debtBounds.bottom <= window.innerHeight + 1
-                    && overviewBounds.height > debtBounds.height
-                    && Math.abs(overviewBounds.top - signalsBounds.top) < 2
-                    && signalsBounds.left > overviewBounds.right
-                    && usdEvidenceBounds.top > usdListBounds.bottom
-                    && overviewBounds.bottom - chartBounds.bottom < 40
-                    && signalsBounds.bottom - coverageBounds.bottom < 2
-                    && signalsBounds.right <= document.documentElement.clientWidth;
+                const overview = document.querySelector('[data-test="home-overview-card"]').getBoundingClientRect();
+                const budget = document.querySelector('[data-test="home-budget"]').getBoundingClientRect();
+                return budget.left > overview.right && Math.abs(budget.top-overview.top)<2 && document.documentElement.scrollHeight<=window.innerHeight+2;
             })()
             JS)
         ->assertScript(<<<'JS'
@@ -199,22 +164,6 @@ test('Home keeps the Pulse focused and every claim drills into Breakdown', funct
     $page = visit('/');
 
     $page
-        ->click('[data-test="home-pen-material-change"]')
-        ->assertPathIs('/breakdown')
-        ->assertQueryStringHas('category', (string) $food->id);
-
-    $page = visit('/');
-
-    $page
-        ->click('[data-test="home-pen-material-comparison"]')
-        ->assertPathIs('/breakdown')
-        ->assertQueryStringHas('category', (string) $food->id)
-        ->assertQueryStringHas('date_from', '2026-07-01')
-        ->assertQueryStringHas('date_to', '2026-07-22');
-
-    $page = visit('/');
-
-    $page
         ->click('[data-test="home-pen-input-request"]')
         ->assertPathIs('/breakdown')
         ->assertQueryStringHas('attention', '1');
@@ -231,15 +180,15 @@ test('Home keeps the Pulse focused and every claim drills into Breakdown', funct
     $page = visit('/');
 
     $page
-        ->click('[data-test="home-signal-currency-usd"]')
-        ->click('[data-test="home-usd-material-change"]')
-        ->assertPathIs('/breakdown')
+
+        ->click('[data-test="home-budget"] [role="tab"]:has-text("USD")')
+        ->click('View budgets')
+        ->assertPathIs('/budgets')
         ->assertQueryStringHas('currency', 'USD')
-        ->assertQueryStringHas('date_from', '2026-08-01')
-        ->assertQueryStringHas('date_to', '2026-08-31');
+        ->assertQueryStringHas('anchor', '2026-08-01');
 });
 
-test('Home explains the spending direction with selectable Transaction evidence', function () {
+test('Home explains the spending direction and retains a direct link to review spending', function () {
     $owner = User::factory()->create();
     $food = Category::factory()->for($owner, 'owner')->create(['name' => 'Food']);
     $transport = Category::factory()->for($owner, 'owner')->create(['name' => 'Transport']);
@@ -290,17 +239,13 @@ test('Home explains the spending direction with selectable Transaction evidence'
         ->assertSee('Net spending')
         ->assertSee('Income')
         ->assertSee('Moved to savings')
-        ->assertSeeIn('[data-test="home-pen-signal-evidence"]', 'Previous Neighborhood Market')
-        ->assertSeeIn('[data-test="home-pen-signal-evidence"]', '8 Jul')
-        ->click('[data-test="home-pen-signal-1"]')
-        ->assertSeeIn('[data-test="home-pen-signal-evidence"]', 'City Bus')
         ->resize(390, 844)
         ->click('[data-test="home-pen-input-request"]')
         ->assertPathIs('/breakdown')
         ->assertNoConsoleLogs();
 });
 
-test('Trends scans and filters the combined change ledger before opening Breakdown', function () {
+test('Trends switches between total spending and category or merchant history before opening Breakdown', function () {
     $owner = User::factory()->create();
     $food = Category::factory()->for($owner, 'owner')->create(['name' => 'Food']);
     $transport = Category::factory()->for($owner, 'owner')->create(['name' => 'Transport']);
@@ -359,8 +304,8 @@ test('Trends scans and filters the combined change ledger before opening Breakdo
         ->assertNotPresent('main h1')
         ->assertDontSee('The change ledger')
         ->assertDontSee('See where Net Spending changed')
-        ->assertSee('Monthly context')
-        ->assertSee('Net spending')
+        ->assertSee('Monthly spending')
+        ->assertSee('Total net spending')
         ->assertSeeIn('[data-test="trends-summary-pen"]', 'PEN')
         ->assertSeeIn('[data-test="trends-summary-usd"]', 'USD')
         ->assertSee('Compared with')
@@ -368,12 +313,14 @@ test('Trends scans and filters the combined change ledger before opening Breakdo
         ->assertSee('Feb – Jul 2026')
         ->assertSee('August 2026')
         ->assertSee('Food')
-        ->assertSee('Central Market')
-        ->assertSee('Category and merchant views overlap')
+
+        ->assertDontSee('Central Market')
         ->assertSee('Partial month through 22 Aug')
-        ->assertPresent('[data-test="trends-ledger-all"]')
-        ->assertNotPresent('[data-test="trends-ledger-pen"]')
-        ->assertNotPresent('[data-test="trends-ledger-usd"]')
+        ->assertPresent('[role="tab"][aria-selected="true"]:has-text("Categories")')
+        ->assertNotPresent('[role="tab"]:has-text("All")')
+        ->click('[data-test="trend-select-pen-category-'.$food->id.'"]')
+        ->assertSee('Total spending')
+        ->assertNotPresent('[data-test="trends-monthly-context"]')
         ->assertPresent('[data-test="trend-frequency-pen-category-'.$food->id.'"]')
         ->assertPresent('[data-test="trend-sparkline-pen-category-'.$food->id.'"]')
         ->assertPresent('[data-test="trend-breakdown-pen-category-'.$food->id.'"]')
@@ -389,15 +336,9 @@ test('Trends scans and filters the combined change ledger before opening Breakdo
             'document.documentElement.scrollWidth <= document.documentElement.clientWidth',
         );
 
-    $page
-        ->click('[data-test="trends-all-filter-category"]')
-        ->assertPathIs('/trends')
-        ->assertSee('August 2026')
-        ->assertPresent('[data-test="trend-breakdown-pen-category-'.$food->id.'"]')
-        ->assertNotPresent('[data-test="trend-breakdown-pen-merchant-central-market"]');
-
-    $page
-        ->click('[data-test="trends-all-filter-all"]')
+    $page->click('Total spending')
+        ->assertSee('Total net spending')
+        ->click('[data-test="trend-select-pen-category-'.$food->id.'"]')
         ->click('[data-test="trend-breakdown-pen-category-'.$food->id.'"]')
         ->assertPathIs('/breakdown')
         ->assertQueryStringHas('category', (string) $food->id)
@@ -409,6 +350,9 @@ test('Trends scans and filters the combined change ledger before opening Breakdo
     $page = visit('/trends');
 
     $page
+
+        ->click('[role="tab"]:has-text("Merchants")')
+        ->click('[data-test="trend-select-pen-merchant-central-market"]')
         ->click('[data-test="trend-breakdown-pen-merchant-central-market"]')
         ->assertPathIs('/breakdown')
         ->assertQueryStringHas('merchant', 'Central Market')
@@ -430,120 +374,20 @@ test('Trends scans and filters the combined change ledger before opening Breakdo
 
     $page
         ->resize(1280, 720)
+
         ->assertScript(<<<'JS'
             (() => {
-                const contextBar = document.querySelector(
-                    '[data-test="trends-context-bar"]',
-                );
-                const overview = document.querySelector(
-                    '[data-test="trends-overview-column"]',
-                );
-                const ledger = document.querySelector(
-                    '[data-test="trends-ledger-all"]',
-                );
-                const ledgerScroll = document.querySelector(
-                    '[data-test="trends-ledger-scroll"]',
-                );
-                const chart = document.querySelector(
-                    '[data-test="trends-monthly-context"] [data-slot="chart"]',
-                );
-                const ledgerNote = document.querySelector(
-                    '[data-test="trends-ledger-note"]',
-                );
-                const ledgerHeader = document.querySelector(
-                    '[data-test="trends-ledger-header"]',
-                );
-                const ledgerColumnHeader = document.querySelector(
-                    '[data-test="trends-ledger-column-header"]',
-                );
-                const overviewContent = overview?.querySelector(
-                    '[data-slot="card-content"]',
-                );
-                const netSpendingHeading = document.querySelector(
-                    '[data-test="trends-net-spending"] h2',
-                );
-                const monthlyContextHeading = document.querySelector(
-                    '[data-test="trends-monthly-context"] h2',
-                );
-                const currencySummaries = document.querySelectorAll(
-                    '[data-test^="trends-summary-"]',
-                );
-
-                if (
-                    contextBar === null
-                    || overview === null
-                    || ledger === null
-                    || ledgerScroll === null
-                    || chart === null
-                    || ledgerNote === null
-                    || ledgerHeader === null
-                    || ledgerColumnHeader === null
-                    || overviewContent === null
-                    || netSpendingHeading === null
-                    || monthlyContextHeading === null
-                    || currencySummaries.length !== 2
-                ) {
-                    return false;
-                }
-
-                ledgerScroll.scrollTop = 120;
-
-                const contextStyle = getComputedStyle(contextBar);
-                const overviewBounds = overview.getBoundingClientRect();
-                const ledgerBounds = ledger.getBoundingClientRect();
-                const noteBounds = ledgerNote.getBoundingClientRect();
-                const ledgerStyle = getComputedStyle(ledger);
-                const ledgerHeaderStyle = getComputedStyle(ledgerHeader);
-                const ledgerColumnHeaderStyle =
-                    getComputedStyle(ledgerColumnHeader);
-                const overviewContentStyle = getComputedStyle(overviewContent);
-                const netSpendingHeadingStyle =
-                    getComputedStyle(netSpendingHeading);
-                const monthlyContextHeadingStyle =
-                    getComputedStyle(monthlyContextHeading);
-                const penSummaryBounds =
-                    currencySummaries[0].getBoundingClientRect();
-                const usdSummaryBounds =
-                    currencySummaries[1].getBoundingClientRect();
-
-                return ledger.textContent.includes('S/ 45.00')
-                    && ledger.textContent.includes('$ 25.00')
-                    && document.querySelectorAll(
-                        '[data-test="trends-monthly-context"]',
-                    ).length === 1
-                    && chart.getAttribute('data-stacked') === 'true'
-                    && contextStyle.borderTopWidth === '0px'
-                    && contextStyle.borderBottomWidth === '0px'
-                    && Math.abs(overviewBounds.top - ledgerBounds.top) < 1
-                    && Math.abs(overviewBounds.bottom - ledgerBounds.bottom) < 1
-                    && ledgerBounds.bottom <= innerHeight
-                    && noteBounds.bottom <= ledgerBounds.bottom
-                    && noteBounds.top >= ledgerScroll.getBoundingClientRect().bottom
-                    && ledgerHeaderStyle.paddingTop === '16px'
-                    && ledgerHeaderStyle.paddingBottom === '16px'
-                    && !ledgerHeader.classList.contains('h-12')
-                    && ledgerColumnHeaderStyle.fontSize === '14px'
-                    && ledgerColumnHeaderStyle.lineHeight === '20px'
-                    && ledgerColumnHeaderStyle.fontWeight === '500'
-                    && ledgerColumnHeaderStyle.color === ledgerStyle.color
-                    && overviewContentStyle.paddingTop === '24px'
-                    && overviewContentStyle.paddingRight === '24px'
-                    && overviewContentStyle.gap === '24px'
-                    && netSpendingHeadingStyle.fontSize
-                        === monthlyContextHeadingStyle.fontSize
-                    && netSpendingHeadingStyle.lineHeight
-                        === monthlyContextHeadingStyle.lineHeight
-                    && netSpendingHeadingStyle.fontWeight
-                        === monthlyContextHeadingStyle.fontWeight
-                    && Math.abs(penSummaryBounds.top - usdSummaryBounds.top) < 1
-                    && usdSummaryBounds.left >= penSummaryBounds.right
-                    && document.documentElement.scrollHeight
-                        <= document.documentElement.clientHeight
-                    && getComputedStyle(ledgerScroll).overflowY === 'auto'
-                    && ledgerScroll.scrollHeight > ledgerScroll.clientHeight
-                    && ledgerScroll.scrollTop > 0;
+                const list = document.querySelector('[data-test="trends-changes"]').getBoundingClientRect();
+                const detail = document.querySelector('[data-test="trends-detail"]').getBoundingClientRect();
+                return list.right<detail.left && Math.abs(list.top-detail.top)<2 && document.documentElement.scrollHeight<=window.innerHeight+2;
             })()
             JS)
+        ->screenshot(filename: 'trends-total')
+        ->click('[data-test="trend-select-pen-category-'.$food->id.'"]')
+        ->assertSee('Central Market')
+        ->screenshot(filename: 'trends-category')
+        ->click('[role="tab"]:has-text("Merchants")')
+        ->assertSee('Total net spending')
         ->assertNoJavaScriptErrors()
         ->assertNoConsoleLogs();
 
@@ -669,7 +513,6 @@ test('Trends distinguishes empty activity, missing context, and no material find
 
     visit('/trends')
         ->assertSee('No material findings')
-        ->assertSee('No material Category or merchant change')
         ->assertNoAccessibilityIssues()
         ->assertNoJavaScriptErrors()
         ->assertNoConsoleLogs();

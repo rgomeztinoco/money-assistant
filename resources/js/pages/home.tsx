@@ -1,8 +1,6 @@
 import { Head, Link } from '@inertiajs/react';
 import {
-    ArrowDownRight,
     ArrowRight,
-    ArrowUpRight,
     CircleDollarSign,
     Landmark,
     PiggyBank,
@@ -17,7 +15,7 @@ import {
     YAxis,
 } from 'recharts';
 import { CurrencyFilter } from '@/components/currency-filter';
-import { DateText } from '@/components/date-time';
+
 import { PeriodControls } from '@/components/period-controls';
 import { SourceCoverage } from '@/components/source-coverage';
 import type { RecordedCoverageSource } from '@/components/source-coverage';
@@ -40,7 +38,7 @@ import {
 } from '@/components/ui/chart';
 import type { ChartConfig } from '@/components/ui/chart';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { useReportView } from '@/hooks/use-report-view';
+
 import {
     formatContextualDate,
     formatDateRange,
@@ -49,11 +47,9 @@ import {
 } from '@/lib/date-presentation';
 import { formatMinorUnits } from '@/lib/format-minor-units';
 import { reportingQuery, reportingSelection } from '@/lib/reporting-query';
-import {
-    categoryBreakdownUrl,
-    periodBreakdownUrl,
-} from '@/lib/transaction-filter-url';
+import { periodBreakdownUrl } from '@/lib/transaction-filter-url';
 import { home } from '@/routes';
+import { index as budgetsIndex } from '@/routes/budgets';
 import { index as debtsIndex } from '@/routes/debts';
 import { create as createStatementImport } from '@/routes/statement_imports';
 import { index as yearlyPaymentsIndex } from '@/routes/yearly_payments';
@@ -62,7 +58,6 @@ import type {
     ReportingPeriod,
     ReportingPeriodSelection,
 } from '@/types';
-import type { YearlyPaymentPlan } from '@/types/yearly-payment';
 
 type Period = ReportingPeriod;
 
@@ -133,7 +128,22 @@ type HomeProps = {
         PEN: DebtSummaryAmounts;
         USD: DebtSummaryAmounts;
     };
-    yearly_payment_plan: YearlyPaymentPlan;
+    budget_snapshots: {
+        currency: Currency;
+        actual_minor: string;
+        planned_minor: string;
+        available_minor: string | null;
+        limit_minor: string | null;
+        categories: { name: string; available_minor: string }[];
+    }[];
+    upcoming_bills: {
+        plan_id: number;
+        name: string;
+        currency: Currency;
+        amount_minor: string;
+        due_on: string;
+        status: string;
+    }[];
     currency_filter: Currency | null;
     period: Period;
     primary: Briefing | null;
@@ -476,24 +486,30 @@ function SpendingSnapshot({ briefings }: { briefings: Briefing[] }) {
                 })}
             </dl>
             <div
-                className="flex flex-wrap gap-4"
+                className="flex flex-wrap gap-x-4 gap-y-1 empty:hidden"
                 data-test="home-period-debt-payments"
             >
-                {briefings.map((briefing) => (
-                    <p key={briefing.currency} className="type-meta">
-                        {briefing.currency} debt payments in selected period ·
-                        Made{' '}
-                        {formatMinorUnits(
-                            briefing.summary.debt_payments_made_minor,
-                            briefing.currency,
-                        )}{' '}
-                        · Collected{' '}
-                        {formatMinorUnits(
-                            briefing.summary.debt_payments_received_minor,
-                            briefing.currency,
-                        )}
-                    </p>
-                ))}
+                {briefings
+                    .filter(
+                        ({ summary }) =>
+                            summary.debt_payments_made_minor !== '0' ||
+                            summary.debt_payments_received_minor !== '0',
+                    )
+                    .map((briefing) => (
+                        <p key={briefing.currency} className="type-meta">
+                            {briefing.currency} debt payments in selected period
+                            · Made{' '}
+                            {formatMinorUnits(
+                                briefing.summary.debt_payments_made_minor,
+                                briefing.currency,
+                            )}{' '}
+                            · Collected{' '}
+                            {formatMinorUnits(
+                                briefing.summary.debt_payments_received_minor,
+                                briefing.currency,
+                            )}
+                        </p>
+                    ))}
             </div>
         </div>
     );
@@ -530,317 +546,227 @@ function ReviewPrompt({ briefing }: { briefing: Briefing }) {
     );
 }
 
-function SignalEvidence({
-    briefing,
-    pulse,
-    signal,
+function BudgetPanel({
+    props,
+    briefings,
 }: {
-    briefing: Briefing;
-    pulse: Pulse;
-    signal: PulseSignal;
+    props: HomeProps;
+    briefings: Briefing[];
 }) {
-    const testSegment = briefing.currency.toLowerCase();
-
-    return (
-        <div
-            className="grid min-w-0 content-start gap-3 border-t pt-5"
-            aria-live="polite"
-            data-test={`home-${testSegment}-signal-evidence`}
-        >
-            <div className="grid gap-1">
-                <h3 className="type-section-title">{signal.category.name}</h3>
-                <p className="type-subtitle break-words">
-                    {transactionCount(signal.current_transaction_count)}{' '}
-                    contributed{' '}
-                    {formatMinorUnits(
-                        signal.current_total_minor,
-                        briefing.currency,
-                    )}{' '}
-                    {periodReference(briefing.period)}, compared with{' '}
-                    {transactionCount(signal.previous_transaction_count)} and{' '}
-                    {formatMinorUnits(
-                        signal.previous_total_minor,
-                        briefing.currency,
-                    )}{' '}
-                    in{' '}
-                    {formatDateRange(
-                        pulse.previous_period.date_from,
-                        pulse.previous_period.date_to,
-                    )}
-                    .
-                </p>
-            </div>
-
-            {signal.evidence.length > 0 ? (
-                <dl className="grid gap-2">
-                    {signal.evidence.map((item) => (
-                        <div
-                            key={item.id}
-                            className="flex min-w-0 items-start justify-between gap-3 type-row"
-                        >
-                            <div className="min-w-0">
-                                <dt className="truncate">{item.description}</dt>
-                                <dd className="type-meta">
-                                    <DateText
-                                        value={item.occurred_on}
-                                        format="contextual"
-                                    />{' '}
-                                    ·{' '}
-                                    {item.period === 'current'
-                                        ? formatReportingPeriod(briefing.period)
-                                        : formatDateRange(
-                                              pulse.previous_period.date_from,
-                                              pulse.previous_period.date_to,
-                                          )}
-                                </dd>
-                            </div>
-                            <dd className="shrink-0 tabular-nums">
-                                {formatMinorUnits(
-                                    item.amount_minor,
-                                    briefing.currency,
-                                )}
-                            </dd>
-                        </div>
-                    ))}
-                </dl>
-            ) : (
-                <p className="type-meta">
-                    No Transactions in this category during the current period.
-                </p>
-            )}
-
-            <div className="flex flex-wrap gap-2">
-                <Button asChild size="sm" variant="outline">
-                    <Link
-                        href={categoryBreakdownUrl({
-                            currency: briefing.currency,
-                            period: briefing.period,
-                            categoryId: signal.category.id,
-                        })}
-                        data-test={`home-${testSegment}-material-change`}
-                    >
-                        Open current period
-                        <ArrowRight data-icon="inline-end" />
-                    </Link>
-                </Button>
-                <Button asChild size="sm" variant="ghost">
-                    <Link
-                        href={categoryBreakdownUrl({
-                            currency: briefing.currency,
-                            period: pulse.previous_period,
-                            categoryId: signal.category.id,
-                        })}
-                        data-test={`home-${testSegment}-material-comparison`}
-                    >
-                        Open previous period
-                    </Link>
-                </Button>
-            </div>
-
-            <ReviewPrompt briefing={briefing} />
-        </div>
-    );
-}
-
-function CurrencySignalLane({ briefing }: { briefing: Briefing }) {
-    const pulse = briefing.pulse;
-    const [selectedIndex, setSelectedIndex] = useState(0);
-    const signal = pulse?.signals[selectedIndex] ?? pulse?.signals[0];
-    const testSegment = briefing.currency.toLowerCase();
-
-    if (pulse === null) {
-        return null;
-    }
-
-    return (
-        <section
-            className="grid min-w-0 content-start gap-4 p-4"
-            data-test={`home-${testSegment}-signals`}
-        >
-            <div
-                className="grid min-w-0 content-start gap-3"
-                data-test={`home-${testSegment}-signal-list`}
-            >
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="grid gap-1">
-                        <h3 className="type-section-title">
-                            {briefing.currency}
-                        </h3>
-                        <p className="type-subtitle">
-                            Net Spending is{' '}
-                            {spendingChangeDescription(briefing)}.
-                        </p>
-                    </div>
-                    <Badge variant="secondary">
-                        {pulse.signals.length}{' '}
-                        {pulse.signals.length === 1 ? 'signal' : 'signals'}
-                    </Badge>
-                </div>
-
-                {signal === undefined ? (
-                    <div className="grid gap-3 border-t pt-4">
-                        <p className="type-section-title">
-                            No category change yet
-                        </p>
-                        <p className="type-subtitle">
-                            Net Spending has no category movement to explain for
-                            this comparison.
-                        </p>
-                        <ReviewPrompt briefing={briefing} />
-                    </div>
-                ) : (
-                    <Tabs
-                        orientation="vertical"
-                        className="min-w-0"
-                        value={String(selectedIndex)}
-                        onValueChange={(value) =>
-                            setSelectedIndex(Number(value ?? 0))
-                        }
-                    >
-                        <TabsList
-                            variant="line"
-                            aria-label={`${briefing.currency} spending change signals`}
-                            className="flex w-full flex-col items-stretch gap-1"
-                        >
-                            {pulse.signals.map((item, index) => {
-                                const changedDown =
-                                    item.change_minor.startsWith('-');
-                                const ChangeIcon = changedDown
-                                    ? ArrowDownRight
-                                    : ArrowUpRight;
-
-                                return (
-                                    <TabsTrigger
-                                        key={
-                                            item.category.id ??
-                                            item.category.name
-                                        }
-                                        value={String(index)}
-                                        data-test={`home-${testSegment}-signal-${index}`}
-                                        className="grid h-auto min-h-10 w-full grid-cols-[auto_minmax(0,1fr)_auto] gap-2 px-2 py-2 text-left"
-                                    >
-                                        <ChangeIcon data-icon="inline-start" />
-                                        <span className="min-w-0 truncate type-row">
-                                            {item.category.name}
-                                        </span>
-                                        <span className="type-row tabular-nums">
-                                            {changedDown ? '−' : '+'}
-                                            {formatMinorUnits(
-                                                absoluteAmount(
-                                                    item.change_minor,
-                                                ),
-                                                briefing.currency,
-                                            )}
-                                        </span>
-                                    </TabsTrigger>
-                                );
-                            })}
-                        </TabsList>
-                    </Tabs>
-                )}
-            </div>
-
-            {signal !== undefined && (
-                <SignalEvidence
-                    briefing={briefing}
-                    pulse={pulse}
-                    signal={signal}
-                />
-            )}
-        </section>
-    );
-}
-
-function SignalPanel({ briefings }: { briefings: Briefing[] }) {
-    const [selectedCurrency, setSelectedCurrency] = useReportView(
-        ['PEN', 'USD'] as const,
-        briefings[0]?.currency ?? 'PEN',
-    );
-    const activeBriefing =
-        briefings.find((briefing) => briefing.currency === selectedCurrency) ??
-        briefings[0];
+    const [choice, setChoice] = useState<string | null>(null);
+    const budgets = props.budget_snapshots;
+    const budget =
+        budgets.find((b) => b.currency === choice) ??
+        budgets.find((b) => b.limit_minor !== null) ??
+        budgets.find((b) => b.currency === briefings[0]?.currency) ??
+        budgets[0];
+    const { currency } = budget;
+    const limit = BigInt(budget.limit_minor ?? 0);
+    const available = BigInt(budget.available_minor ?? 0);
+    const money = (amount: string) => formatMinorUnits(amount, currency);
+    const percent = (amount: string) =>
+        limit > 0n
+            ? Math.max(
+                  0,
+                  Math.min(
+                      100,
+                      Number((BigInt(amount) * 10000n) / limit) / 100,
+                  ),
+              )
+            : 0;
+    const actual = briefings.find((b) => b.currency === currency)?.summary
+        .net_spending_minor;
+    const outside = BigInt(actual ?? 0) - BigInt(budget.actual_minor);
+    const bills = props.upcoming_bills.filter((b) => b.currency === currency);
 
     return (
         <Card
-            className="min-h-0 min-w-0 gap-0 overflow-hidden py-0"
-            data-test="home-signals-card"
+            data-test="home-budget"
+            className="min-h-0 min-w-0 gap-3 overflow-hidden py-4"
         >
-            <CardHeader className="shrink-0 border-b p-4">
-                <CardTitle>Behind the change</CardTitle>
-                <CardDescription>
-                    Select a signal to see its Transactions.
-                </CardDescription>
-                {briefings.length > 1 ? (
-                    <Tabs
-                        value={activeBriefing?.currency}
-                        onValueChange={(value) => {
-                            if (value === 'PEN' || value === 'USD') {
-                                setSelectedCurrency(value);
-                            }
-                        }}
-                        className="mt-2"
-                    >
-                        <TabsList className="grid w-full grid-cols-2">
-                            {briefings.map((briefing) => (
+            <CardHeader className="flex-row flex-wrap items-center justify-between gap-2 px-5">
+                <CardTitle>Budget</CardTitle>
+                {budgets.length > 1 && (
+                    <Tabs value={currency} onValueChange={setChoice}>
+                        <TabsList aria-label="Budget currency">
+                            {budgets.map((b) => (
                                 <TabsTrigger
-                                    key={briefing.currency}
-                                    value={briefing.currency}
-                                    data-test={`home-signal-currency-${briefing.currency.toLowerCase()}`}
+                                    key={b.currency}
+                                    value={b.currency}
                                 >
-                                    {briefing.currency} ·{' '}
-                                    {briefing.pulse?.signals.length ?? 0}
+                                    {b.currency}
                                 </TabsTrigger>
                             ))}
                         </TabsList>
                     </Tabs>
-                ) : (
-                    <Badge variant="secondary" className="mt-2 w-fit">
-                        {activeBriefing?.currency}
-                    </Badge>
                 )}
-            </CardHeader>
-            <CardContent className="min-h-0 flex-1 overflow-y-auto p-0">
-                {activeBriefing !== undefined && (
-                    <CurrencySignalLane
-                        key={activeBriefing.currency}
-                        briefing={activeBriefing}
-                    />
-                )}
-            </CardContent>
-            {briefings[0] !== undefined && (
-                <CardFooter
-                    className="grid shrink-0 items-start gap-2 border-t p-4 type-meta"
-                    data-test="home-coverage-panel"
+                <Link
+                    className="flex items-center gap-1 text-sm font-medium hover:underline"
+                    href={budgetsIndex({
+                        query: reportingQuery(
+                            currency,
+                            reportingSelection(props.period),
+                        ),
+                    })}
                 >
-                    <div className="flex flex-wrap gap-x-4 gap-y-1">
-                        {briefings.map((briefing, index) => (
-                            <Link
-                                key={briefing.currency}
-                                href={periodBreakdownUrl({
-                                    currency: briefing.currency,
-                                    period: briefing.period,
-                                })}
-                                data-test={
-                                    index === 0
-                                        ? 'home-coverage'
-                                        : `home-${briefing.currency.toLowerCase()}-coverage`
+                    View budgets <ArrowRight className="size-4" />
+                </Link>
+            </CardHeader>
+            <CardContent className="grid min-h-0 gap-4 overflow-auto px-5">
+                {budget.available_minor === null ? (
+                    <p className="type-subtitle">
+                        Set a {currency} limit to see how much is available.
+                    </p>
+                ) : (
+                    <section className="grid gap-2">
+                        <div className="flex flex-wrap items-baseline justify-between gap-2">
+                            <h3
+                                className={
+                                    available < 0n
+                                        ? 'text-2xl font-semibold text-destructive'
+                                        : 'text-2xl font-semibold'
                                 }
-                                className="rounded-sm hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden"
                             >
-                                <span className="font-medium text-foreground">
-                                    {briefing.currency}
-                                </span>{' '}
-                                {coverageText(briefing)}
-                            </Link>
-                        ))}
+                                {money(
+                                    String(
+                                        available < 0n ? -available : available,
+                                    ),
+                                )}{' '}
+                                {available < 0n ? 'over' : 'left'}
+                            </h3>
+                            <span className="type-meta">
+                                of {money(String(limit))}
+                            </span>
+                        </div>
+                        <div
+                            aria-hidden
+                            className="flex h-2.5 overflow-hidden rounded-full bg-muted"
+                        >
+                            <div
+                                className="shrink-0 bg-chart-2"
+                                style={{
+                                    width: percent(budget.actual_minor) + '%',
+                                }}
+                            />
+                            <div
+                                className="shrink-0"
+                                style={{
+                                    width: percent(budget.planned_minor) + '%',
+                                    background:
+                                        'repeating-linear-gradient(-45deg,var(--chart-2) 0 2px,transparent 2px 4px)',
+                                }}
+                            />
+                        </div>
+                        <div className="flex flex-wrap justify-between gap-1 type-subtitle">
+                            <span>{money(budget.actual_minor)} spent</span>
+                            <span>{money(budget.planned_minor)} planned</span>
+                        </div>
+                        <div className="divide-y border-y">
+                            {budget.categories
+                                .slice(
+                                    0,
+                                    Math.max(
+                                        3,
+                                        budget.categories.filter(
+                                            (c) =>
+                                                BigInt(c.available_minor) < 0n,
+                                        ).length,
+                                    ),
+                                )
+                                .map((c) => {
+                                    const left = BigInt(c.available_minor);
+
+                                    return (
+                                        <div
+                                            key={c.name}
+                                            className="flex items-center justify-between gap-3 py-2 text-sm"
+                                        >
+                                            <span
+                                                className="truncate font-medium"
+                                                title={c.name}
+                                            >
+                                                {c.name}
+                                            </span>
+                                            <span
+                                                className={
+                                                    left < 0n
+                                                        ? 'shrink-0 font-semibold text-destructive'
+                                                        : 'shrink-0 text-muted-foreground'
+                                                }
+                                            >
+                                                {money(
+                                                    String(
+                                                        left < 0n
+                                                            ? -left
+                                                            : left,
+                                                    ),
+                                                )}{' '}
+                                                {left < 0n ? 'over' : 'left'}
+                                            </span>
+                                        </div>
+                                    );
+                                })}
+                        </div>
+                        {outside > 0n && (
+                            <p className="type-meta">
+                                {money(String(outside))} spent outside budgets
+                            </p>
+                        )}
+                    </section>
+                )}
+                <section className="grid gap-2" data-test="home-upcoming">
+                    <div className="flex flex-wrap items-center justify-between gap-1">
+                        <h3 className="type-section-title">Upcoming bills</h3>
+                        <Link
+                            className="text-sm hover:underline"
+                            href={yearlyPaymentsIndex()}
+                        >
+                            Manage bills
+                        </Link>
                     </div>
-                    <SourceCoverage
-                        source={briefings[0].coverage.source}
-                        className="flex flex-wrap items-center gap-x-4 gap-y-1"
-                        gmailMissingLabel="Gmail has not been checked"
-                    />
-                </CardFooter>
-            )}
+                    {bills.length === 0 ? (
+                        <p className="type-subtitle">
+                            No bills due in the next 90 days.
+                        </p>
+                    ) : (
+                        bills.slice(0, 4).map((bill, i) => (
+                            <div
+                                key={i}
+                                className="flex items-center gap-3 text-sm"
+                            >
+                                <span className="shrink-0 rounded-md bg-muted px-2 py-1 text-xs font-medium">
+                                    {formatContextualDate(bill.due_on)}
+                                </span>
+                                <span className="flex-1 truncate font-medium">
+                                    {bill.name}
+                                </span>
+                                {bill.status === 'overdue' && (
+                                    <Badge variant="destructive">Overdue</Badge>
+                                )}
+                                <span className="tabular-nums">
+                                    {formatMinorUnits(
+                                        bill.amount_minor,
+                                        bill.currency,
+                                    )}
+                                </span>
+                            </div>
+                        ))
+                    )}
+                    {bills.length > 4 && (
+                        <Link
+                            className="type-meta hover:underline"
+                            href={yearlyPaymentsIndex()}
+                        >
+                            View all {bills.length} bills
+                        </Link>
+                    )}
+                </section>
+                {briefings
+                    .filter((b) => b.currency === currency)
+                    .map((b) => (
+                        <ReviewPrompt key={b.currency} briefing={b} />
+                    ))}
+            </CardContent>
         </Card>
     );
 }
@@ -850,13 +776,13 @@ function HomeBriefing({
     today,
     debtSummary,
     currencyFilter,
-    yearlyPlan,
+    props,
 }: {
     briefings: Briefing[];
     today: string;
     debtSummary: HomeProps['debt_summary'];
     currencyFilter: Currency | null;
-    yearlyPlan: YearlyPaymentPlan;
+    props: HomeProps;
 }) {
     const primary = briefings[0];
     const pulse = primary?.pulse;
@@ -880,9 +806,9 @@ function HomeBriefing({
               : `${headlineSignal.category.name} is driving the change ${periodReference(primary.period)}.`;
 
     return (
-        <div className="grid min-h-0 min-w-0 flex-1 gap-4 xl:grid-cols-[minmax(36rem,1.4fr)_minmax(20rem,0.8fr)] xl:grid-rows-[minmax(0,1fr)_auto_auto]">
+        <div className="grid min-h-0 min-w-0 flex-1 gap-4 xl:grid-cols-[minmax(36rem,1.4fr)_minmax(20rem,0.8fr)] xl:grid-rows-[minmax(0,1fr)_auto]">
             <Card
-                className="min-h-0 min-w-0 gap-0 overflow-hidden py-0 xl:row-span-3"
+                className="min-h-0 min-w-0 gap-0 overflow-hidden py-0 xl:row-span-2"
                 data-test="home-overview-card"
             >
                 <CardContent className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 p-4 sm:p-6">
@@ -945,14 +871,47 @@ function HomeBriefing({
                         />
                     </section>
                 </CardContent>
+                {briefings[0] !== undefined && (
+                    <CardFooter
+                        className="grid shrink-0 items-start gap-2 border-t p-4 type-meta"
+                        data-test="home-coverage-panel"
+                    >
+                        <div className="flex flex-wrap gap-x-4 gap-y-1">
+                            {briefings.map((briefing, index) => (
+                                <Link
+                                    key={briefing.currency}
+                                    href={periodBreakdownUrl({
+                                        currency: briefing.currency,
+                                        period: briefing.period,
+                                    })}
+                                    data-test={
+                                        index === 0
+                                            ? 'home-coverage'
+                                            : `home-${briefing.currency.toLowerCase()}-coverage`
+                                    }
+                                    className="rounded-sm hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden"
+                                >
+                                    <span className="font-medium text-foreground">
+                                        {briefing.currency}
+                                    </span>{' '}
+                                    {coverageText(briefing)}
+                                </Link>
+                            ))}
+                        </div>
+                        <SourceCoverage
+                            source={briefings[0].coverage.source}
+                            className="flex flex-wrap items-center gap-x-4 gap-y-1"
+                            gmailMissingLabel="Gmail has not been checked"
+                        />
+                    </CardFooter>
+                )}
             </Card>
 
-            <SignalPanel briefings={briefings} />
+            <BudgetPanel props={props} briefings={briefings} />
             <HomeDebtSummary
                 summary={debtSummary}
                 currencyFilter={currencyFilter}
             />
-            <HomeYearlyPayments plan={yearlyPlan} />
         </div>
     );
 }
@@ -1069,52 +1028,6 @@ function EmptyHome({ currency }: { currency: Currency | null }) {
     );
 }
 
-function HomeYearlyPayments({ plan }: { plan: YearlyPaymentPlan }) {
-    return (
-        <Card className="min-w-0 gap-3 py-4" data-test="home-yearly-payments">
-            <CardHeader className="flex-row flex-wrap items-center justify-between gap-2 px-4">
-                <CardTitle>Yearly payments coming up</CardTitle>
-                <Button variant="ghost" size="sm" asChild>
-                    <Link href={yearlyPaymentsIndex()}>
-                        Manage yearly payments
-                    </Link>
-                </Button>
-            </CardHeader>
-            <CardContent className="px-4">
-                {plan.upcoming_commitments.length === 0 ? (
-                    <p className="type-meta text-muted-foreground">
-                        Nothing due in the next 90 days.
-                    </p>
-                ) : (
-                    <ul className="flex max-h-28 flex-col gap-2 overflow-y-auto">
-                        {plan.upcoming_commitments.map((payment) => (
-                            <li
-                                key={payment.id}
-                                className="flex min-w-0 items-center justify-between gap-3 text-sm"
-                            >
-                                <div className="min-w-0">
-                                    <p className="truncate">{payment.name}</p>
-                                    <p className="type-meta text-muted-foreground">
-                                        <DateText
-                                            value={payment.next_due_on!}
-                                        />
-                                    </p>
-                                </div>
-                                <span className="shrink-0 tabular-nums">
-                                    {formatMinorUnits(
-                                        payment.target_minor,
-                                        payment.currency,
-                                    )}
-                                </span>
-                            </li>
-                        ))}
-                    </ul>
-                )}
-            </CardContent>
-        </Card>
-    );
-}
-
 function HomeContextBar({ props }: { props: HomeProps }) {
     return (
         <div className="shrink-0" data-test="home-context-bar">
@@ -1167,9 +1080,7 @@ export default function Home(props: HomeProps) {
                                 summary={props.debt_summary}
                                 currencyFilter={props.currency_filter}
                             />
-                            <HomeYearlyPayments
-                                plan={props.yearly_payment_plan}
-                            />
+                            <BudgetPanel props={props} briefings={briefings} />
                         </div>
                     </div>
                 ) : (
@@ -1178,7 +1089,7 @@ export default function Home(props: HomeProps) {
                         today={props.today}
                         debtSummary={props.debt_summary}
                         currencyFilter={props.currency_filter}
-                        yearlyPlan={props.yearly_payment_plan}
+                        props={props}
                     />
                 )}
             </main>
