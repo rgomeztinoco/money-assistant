@@ -36,15 +36,15 @@ export function matchHint(candidates: StatementMatchCandidate[]): string {
 
     const [candidate] = candidates;
 
+    if (candidate.debt_entry_kind === 'repayment') {
+        return candidate.direction === 'credit'
+            ? 'Possible debt collection'
+            : 'Possible debt payment';
+    }
+
     switch (candidate.kind) {
         case 'debt':
-            if (candidate.debt_entry_kind === 'funding') {
-                return 'Possible debt funding';
-            }
-
-            return candidate.direction === 'credit'
-                ? 'Possible debt collection'
-                : 'Possible debt payment';
+            return 'Possible debt funding';
         case 'transfer':
             return candidate.transfer_purpose === 'card_payment'
                 ? 'Possible card payment'

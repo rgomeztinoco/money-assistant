@@ -161,6 +161,12 @@ class Transaction extends Model
         return $this->hasOne(DebtEntry::class);
     }
 
+    /** @return HasMany<DebtEntry, $this> */
+    public function cardRepayments(): HasMany
+    {
+        return $this->hasMany(DebtEntry::class, 'card_payment_id')->where('kind', DebtEntryKind::Repayment);
+    }
+
     /** @return list<TransactionKind> */
     public function kindReviewReplacementOptions(): array
     {

@@ -8,7 +8,7 @@ use App\Models\StatementImport;
 use App\Models\StatementMovement;
 use App\Models\User;
 use App\MovementDirection;
-use App\TransactionKind;
+use App\TransferPurpose;
 
 final class ReadStatementImport
 {
@@ -52,6 +52,7 @@ final class ReadStatementImport
                         'transaction:id,amount_minor,currency,direction,kind,income_source,transfer_purpose,voided_at,category_id',
                         'transaction.category:id,name',
                         'transaction.debtEntry.debt',
+                        'transaction.cardRepayments:id,card_payment_id,amount_minor',
                     ])
                     ->orderBy('position'),
             ])
@@ -124,16 +125,24 @@ final class ReadStatementImport
             $currency = $movement->currency->value;
             $amount = ExactInteger::from($movement->amount_minor);
             $key = $movement->classification->summaryKey($movement->direction);
-            if ($movement->transaction?->kind === TransactionKind::Debt) {
-                $amount = ExactInteger::from($movement->transaction->amount_minor);
-                $currency = $movement->transaction->currency->value;
-                if ($movement->transaction->voided_at === null) {
-                    $summary[$currency]['spending_minor'] = ExactInteger::from($summary[$currency]['spending_minor'])->add($movement->transaction->netSpendingAmount())->value();
-                    $summary[$currency]['income_minor'] = ExactInteger::from($summary[$currency]['income_minor'])->add($movement->transaction->incomeAmount())->value();
+            $transaction = $movement->transaction;
+            if ($transaction?->debtEntry !== null) {
+                if ($transaction->voided_at !== null) {
+                    continue;
                 }
-                $key = $movement->transaction->voided_at === null && $movement->transaction->debtEntry?->kind === DebtEntryKind::Repayment
-                    ? ($movement->transaction->direction === MovementDirection::Debit ? 'debt_payments_made_minor' : 'debt_payments_received_minor')
+                $currency = $transaction->currency->value;
+                $amount = ExactInteger::from($transaction->amount_minor);
+                $summary[$currency]['spending_minor'] = ExactInteger::from($summary[$currency]['spending_minor'])->add($transaction->netSpendingAmount())->value();
+                $summary[$currency]['income_minor'] = ExactInteger::from($summary[$currency]['income_minor'])->add($transaction->incomeAmount())->value();
+                $key = $transaction->debtEntry->kind === DebtEntryKind::Repayment
+                    ? ($transaction->direction === MovementDirection::Debit ? 'debt_payments_made_minor' : 'debt_payments_received_minor')
                     : null;
+            } elseif ($transaction?->transfer_purpose === TransferPurpose::CardPayment && $transaction->voided_at === null) {
+                $key = 'debt_payments_made_minor';
+                $amount = ExactInteger::from(0);
+                foreach ($transaction->cardRepayments as $repayment) {
+                    $amount = $amount->add(ExactInteger::from($repayment->amount_minor));
+                }
             }
 
             if ($key !== null) {

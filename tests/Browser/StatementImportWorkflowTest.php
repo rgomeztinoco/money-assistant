@@ -476,9 +476,11 @@ test('editing a purchase reruns transfer matching and requires an explicit decis
     expect($transfer->refresh()->statementMovement)->not->toBeNull();
 });
 
-test('a recorded debt payment is offered directly on a purchase and keeps its allocation', function () {
+test('a recorded debt payment is offered directly on a purchase and keeps its allocation', function (?string $mode, string $classification) {
     $owner = User::factory()->create();
-    $debt = Debt::factory()->for($owner, 'owner')->create(['name' => 'Family loan', 'opened_on' => '2026-01-01']);
+    $debt = Debt::factory()->for($owner, 'owner')->create([
+        'name' => 'Family loan', 'opened_on' => '2026-01-01', 'repayment_mode' => $mode,
+    ]);
     app(RecordDebtEntry::class)->handle(
         $owner, $debt, DebtEntryKind::Repayment, CarbonImmutable::parse('2026-02-03'),
         1000, null, null, null, principal: 700, interest: 300, interestIsNew: true,
@@ -494,7 +496,7 @@ test('a recorded debt payment is offered directly on a purchase and keeps its al
         ->assertSelected('#movement-3-classification', 'purchase')
         ->assertSelected('#movement-3-resolution', '')
         ->select('#movement-3-resolution', 'link:'.$payment->id)
-        ->assertSelected('#movement-3-classification', 'debt')
+        ->assertSelected('#movement-3-classification', $classification)
         ->assertDontSee('Possible debt payment')
         ->assertScript("document.querySelector('#movement-3-resolution').selectedOptions[0].textContent === 'Family loan'")
         ->select('#movement-3-resolution', 'create')
@@ -505,12 +507,15 @@ test('a recorded debt payment is offered directly on a purchase and keeps its al
         ->assertScript("window.location.pathname !== '/statement-imports/create'")
         ->assertSee('Statement Import')->assertNoJavaScriptErrors();
 
-    expect($payment->refresh()->statementMovement->classification->value)->toBe('debt')
+    expect($payment->refresh()->statementMovement->classification->value)->toBe($classification)
         ->and($payment->debtEntry->principal_minor)->toBe(700)
         ->and($payment->debtEntry->interest_minor)->toBe(300)
         ->and($debt->fresh()->balance()->value())->toBe('9300')
         ->and($owner->transactions()->count())->toBe(5);
-});
+})->with([
+    'legacy debt' => [null, 'debt'],
+    'repayment counted as spending' => ['spending', 'purchase'],
+]);
 
 test('unclassified deposits offer mixed matches and can link a collection revealed by an edit', function () {
     $owner = User::factory()->create();

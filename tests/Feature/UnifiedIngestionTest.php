@@ -2,6 +2,7 @@
 
 use App\Actions\StatementImports\StatementImportWorkflow;
 use App\DataSources\ReadRecordedCoverage;
+use App\Models\Debt;
 use App\Models\GmailConnection;
 use App\Models\SpendingNotificationReference;
 use App\Models\StatementImport;
@@ -851,4 +852,86 @@ test('a transfer without a compatible purpose is left for review', function () {
 
     expect($preview->movements[0]->match->status->value)->toBe('ambiguous')
         ->and($preview->movements[0]->match->transactionId)->toBeNull();
+});
+
+test('a statement purchase pays a scheduled installment exactly once', function (bool $alreadyRecorded) {
+    $this->travelTo(CarbonImmutable::parse('2026-02-06 18:00 UTC'));
+    $owner = User::factory()->create();
+    $this->actingAs($owner)->post('/debts', [
+        'name' => 'Family loan', 'counterparty' => 'Pago YAPE a 123456',
+        'currency' => 'PEN', 'direction' => 'owed', 'opened_on' => '2026-02-01',
+        'opening_balance_minor' => '3000', 'repayment_mode' => 'spending',
+        'plan_mode' => 'count', 'installment_count' => 3, 'first_due_on' => '2026-02-04',
+    ])->assertSessionHasNoErrors();
+    $debt = Debt::sole();
+    if ($alreadyRecorded) {
+        $this->post('/transactions', [
+            'kind' => 'spending', 'direction' => 'debit', 'currency' => 'PEN',
+            'amount' => '10', 'occurred_on' => '2026-02-04', 'description' => 'Pago YAPE a 123456',
+        ])->assertSessionHasNoErrors();
+        $original = $debt->entries()->sole();
+    }
+
+    $workflow = app(StatementImportWorkflow::class);
+    $file = fn () => UploadedFile::fake()->createWithContent('statement.pdf', unifiedIngestionStatementPdf());
+    $preview = $workflow->preview($owner, $file());
+    expect($preview->movements[3]->match->status->value)->toBe($alreadyRecorded ? 'matched' : 'new');
+    $import = $workflow->confirm($owner, $file(), unifiedIngestionConfirmation($preview));
+    $movement = $import->movements[3];
+    $entry = $debt->entries()->sole();
+
+    if ($alreadyRecorded) {
+        expect($entry->id)->toBe($original->id);
+    }
+    expect($movement->classification->value)->toBe('purchase')
+        ->and($movement->transaction_id)->toBe($entry->transaction_id)
+        ->and($movement->transaction->category_id)->toBe($debt->category_id)
+        ->and($entry->split_known)->toBeFalse()
+        ->and($entry->installments)->toBe(['2026-02-04' => 1000])
+        ->and($debt->fresh()->balance()->value())->toBe('2000')
+        ->and($owner->transactions()->count())->toBe(5);
+    $summary = $this->get("/statement-imports/{$import->id}")->inertiaProps('statement_import.summary.PEN');
+    expect($summary['spending_minor'])->toBe('1001')
+        ->and($summary['debt_payments_made_minor'])->toBe('1000');
+
+    $url = "/statement-imports/{$import->id}/movements/{$movement->id}/classification";
+    $this->put($url, ['classification' => 'purchase'])->assertSessionHasNoErrors();
+    $this->put($url, ['classification' => 'debt'])->assertSessionHasErrors('classification');
+    expect($movement->transaction->refresh()->kind)->toBe(TransactionKind::Spending);
+})->with(['already linked payment' => true, 'newly imported payment' => false]);
+
+test('a statement links the full card transfer and keeps only the allocated share as a debt payment', function () {
+    $this->travelTo(CarbonImmutable::parse('2026-02-06 18:00 UTC'));
+    $owner = User::factory()->create();
+    $purchase = Transaction::factory()->for($owner, 'owner')->spending()->pen()->create([
+        'occurred_on' => '2026-01-02', 'amount_minor' => 12000,
+    ]);
+    $this->actingAs($owner)->post('/debts', [
+        'name' => 'Tools', 'counterparty' => 'Workshop', 'currency' => 'PEN', 'direction' => 'owed',
+        'opened_on' => '2026-01-02', 'opening_balance_minor' => '12000', 'purchase_id' => $purchase->id,
+        'repayment_mode' => 'financed', 'payment_method' => 'card',
+        'plan_mode' => 'count', 'installment_count' => 3, 'first_due_on' => '2026-02-02',
+    ])->assertSessionHasNoErrors();
+    $debt = Debt::sole();
+    $card = Transaction::factory()->for($owner, 'owner')->transfer()->pen()->create([
+        'description' => 'Pago tarj web app Interbank', 'amount_minor' => 9000,
+        'occurred_on' => '2026-02-02', 'transfer_purpose' => TransferPurpose::CardPayment,
+    ]);
+    $this->put(route('yearly_payments.occurrences.update', $debt->plan), [
+        'scheduled_on' => '2026-02-02', 'transaction_id' => $card->id, 'action' => 'match',
+    ])->assertSessionHasNoErrors();
+
+    $workflow = app(StatementImportWorkflow::class);
+    $file = fn () => UploadedFile::fake()->createWithContent('statement.pdf', unifiedIngestionInterbankStatementPdf());
+    $preview = $workflow->preview($owner, $file());
+    $import = $workflow->confirm($owner, $file(), unifiedIngestionConfirmation($preview));
+    $summary = $this->get("/statement-imports/{$import->id}")->inertiaProps('statement_import.summary.PEN');
+
+    expect($import->movements[1]->transaction_id)->toBe($card->id)
+        ->and($card->refresh()->amount_minor)->toBe(9000)
+        ->and($card->kind)->toBe(TransactionKind::Transfer)
+        ->and($debt->entries()->sole()->amount_minor)->toBe(4000)
+        ->and($debt->fresh()->balance()->value())->toBe('8000')
+        ->and($summary['spending_minor'])->toBe('2700')
+        ->and($summary['debt_payments_made_minor'])->toBe('4000');
 });
