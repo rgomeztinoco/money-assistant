@@ -3,6 +3,7 @@
 namespace App\Actions\RecurringExpenses;
 
 use App\MerchantNormalizer;
+use App\Models\Debt;
 use App\Models\RecurringExpense;
 use App\Models\RecurringExpenseOccurrence;
 use App\Models\Transaction;
@@ -12,10 +13,13 @@ use Carbon\CarbonImmutable;
 
 final class ReadOccurrences
 {
-    public function __construct(private MerchantNormalizer $normalizer) {}
+    public function __construct(private MerchantNormalizer $normalizer, private DebtInstallments $installments, private MatchInstallments $matcher) {}
 
     public function preserveMatches(User $owner, RecurringExpense $payment): void
     {
+        if ($payment->debt_id) {
+            return;
+        }
         $today = CarbonImmutable::now(config('app.reporting_timezone'));
         foreach ($this->handle($owner, $today) as $bill) {
             if ($bill['plan_id'] === $payment->id && $bill['transaction_id']) {
@@ -29,17 +33,24 @@ final class ReadOccurrences
 
     public function handle(User $owner, CarbonImmutable $through, bool $withChoices = false): array
     {
-        $plans = RecurringExpense::query()->whereBelongsTo($owner, 'owner')->whereNotNull('first_due_on')->get();
+        $plans = RecurringExpense::query()->whereBelongsTo($owner, 'owner')->whereNotNull('first_due_on')->with(['debt.entries.transaction', 'debt.entries.cardPayment'])->get();
         if ($plans->isEmpty()) {
             return [];
         }
         $today = now(config('app.reporting_timezone'))->toDateString();
         $decisions = RecurringExpenseOccurrence::query()->whereIn('recurring_expense_id', $plans->modelKeys())->get()->groupBy('recurring_expense_id');
         $bills = [];
+        $debtBills = [];
         foreach ($plans as $plan) {
+            if ($plan->debt_id) {
+                $rows = $this->installments->rows($plan, $through);
+                array_push($debtBills, ...($withChoices || $plans->contains('debt_id', null) ? $this->matcher->candidates($plan, $rows) : $rows));
+
+                continue;
+            }
             $changes = $decisions->get($plan->id, collect())->keyBy('scheduled_on');
             $end = max($through->addDays(6)->toDateString(), $changes->max('scheduled_on') ?? '');
-            foreach (Schedule::dates($plan, CarbonImmutable::parse($end)) as $date) {
+            foreach (Schedule::dates($plan, CarbonImmutable::parse($end)) as $index => $date) {
                 $change = $changes->get($date);
                 $due = $change->rescheduled_to ?? $date;
                 if ((! $plan->is_active && ! $change?->transaction_id) || $change?->skipped || $due > $through->addDays(6)->toDateString()) {
@@ -47,16 +58,17 @@ final class ReadOccurrences
                 }
                 $bills[] = [
                     'active' => $plan->is_active, 'plan_id' => $plan->id, 'name' => $plan->name, 'merchant' => $plan->merchant ?? $plan->name,
-                    'currency' => $plan->currency->value, 'amount_minor' => (string) $plan->amount_minor,
+                    'currency' => $plan->currency->value, 'amount_minor' => (string) ($change->amount_minor ?? $plan->amount_minor),
                     'category_id' => $plan->category_id, 'scheduled_on' => $date, 'due_on' => $due,
                     'transaction_id' => $change?->transaction_id, 'manual_only' => $change->manual_only ?? false,
                 ];
             }
         }
         if (! $bills) {
-            return [];
+            return collect($debtBills)->sortBy('due_on')->values()->all();
         }
-        $charges = Transaction::query()->whereBelongsTo($owner, 'owner')->where('kind', TransactionKind::Spending)
+        $charges = Transaction::query()->whereBelongsTo($owner, 'owner')->where('kind', TransactionKind::Spending)->whereDoesntHave('debtEntry.debt.plan')
+            ->whereNotIn('id', Debt::whereBelongsTo($owner, 'owner')->whereNotNull('purchase_id')->select('purchase_id'))
             ->whereNull('voided_at')->where('occurred_on', '<=', $today)
             ->where(function ($q) use ($bills) {
                 $q->where('occurred_on', '>=', CarbonImmutable::parse(min(array_column($bills, 'due_on')))->subDays(3)->toDateString())
@@ -71,6 +83,14 @@ final class ReadOccurrences
             }
         }
         $claims = $choices = [];
+        foreach ($debtBills as $index => $debtBill) {
+            foreach ($debtBill['candidates'] as $candidate) {
+                $claims[$candidate['id']] = ($claims[$candidate['id']] ?? 0) + 1;
+            }
+            if (! $withChoices) {
+                $debtBills[$index]['candidates'] = [];
+            }
+        }
         foreach ($bills as $i => $bill) {
             $due = CarbonImmutable::parse($bill['due_on']);
             if ($bill['transaction_id'] && $charges->get($bill['transaction_id'])?->currency->value === $bill['currency']) {
@@ -85,7 +105,7 @@ final class ReadOccurrences
                 $choices[$i][] = $charge->id;
             }
         }
-        $result = [];
+        $result = $debtBills;
         foreach ($bills as $i => $bill) {
             $ids = $choices[$i] ?? [];
             $id = $bill['transaction_id'];

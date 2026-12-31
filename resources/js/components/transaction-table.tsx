@@ -1,3 +1,4 @@
+import { router } from '@inertiajs/react';
 import { ArrowDownLeft, ArrowUpRight, MoreHorizontal } from 'lucide-react';
 import type { ReactNode, Ref } from 'react';
 import { DateText } from '@/components/date-time';
@@ -18,6 +19,7 @@ import {
 } from '@/components/ui/table';
 import { formatMinorUnits } from '@/lib/format-minor-units';
 import { movementDescription, movementKindLabel } from '@/lib/money-movement';
+import { index as debts } from '@/routes/debts';
 import type { Currency, MoneyMovementDetails } from '@/types';
 
 export type TransactionTableRow = MoneyMovementDetails & {
@@ -28,6 +30,10 @@ export type TransactionTableRow = MoneyMovementDetails & {
     description: string;
     category: { id: number; name: string } | null;
     voided_at?: string | null;
+    debt_allocation?: {
+        debt_name: string;
+        kind: 'funding' | 'repayment';
+    } | null;
 };
 
 export type TransactionAction =
@@ -131,6 +137,18 @@ export function TransactionTable<T extends TransactionTableRow>({
                                                             transaction.description
                                                         }
                                                     </span>
+                                                    {transaction.kind ===
+                                                        'spending' &&
+                                                        transaction.debt_allocation && (
+                                                            <span className="type-meta text-muted-foreground">
+                                                                Debt payment ·{' '}
+                                                                {
+                                                                    transaction
+                                                                        .debt_allocation
+                                                                        .debt_name
+                                                                }
+                                                            </span>
+                                                        )}
                                                     <span className="type-meta tabular-nums">
                                                         <DateText
                                                             value={
@@ -210,6 +228,29 @@ export function TransactionTable<T extends TransactionTableRow>({
                                                     >
                                                         Edit
                                                     </DropdownMenuItem>
+                                                    {supportsDebtAction &&
+                                                        !transaction.debt_allocation &&
+                                                        transaction.kind ===
+                                                            'spending' &&
+                                                        !transaction.voided_at && (
+                                                            <DropdownMenuItem
+                                                                onSelect={() =>
+                                                                    router.visit(
+                                                                        debts.url(
+                                                                            {
+                                                                                query: {
+                                                                                    purchase:
+                                                                                        transaction.id,
+                                                                                },
+                                                                            },
+                                                                        ),
+                                                                    )
+                                                                }
+                                                            >
+                                                                Pay in
+                                                                installments
+                                                            </DropdownMenuItem>
+                                                        )}
                                                     {supportsDebtAction &&
                                                         !transaction.voided_at && (
                                                             <DropdownMenuGroup>

@@ -1,4 +1,4 @@
-import { Head, Link } from '@inertiajs/react';
+import { Head, Link, useForm } from '@inertiajs/react';
 import { useState } from 'react';
 import type { CategoryPickerOption } from '@/components/category-picker';
 import { DateText } from '@/components/date-time';
@@ -27,8 +27,9 @@ import {
     TableRow,
 } from '@/components/ui/table';
 import { formatMinorUnits } from '@/lib/format-minor-units';
-import { index, show } from '@/routes/debts';
+import { adjust, index, show } from '@/routes/debts';
 import { index as transactionsIndex } from '@/routes/transactions';
+import { index as recurring } from '@/routes/yearly_payments';
 import { DebtEntryForm } from './debt-entry-form';
 import { DebtForm } from './debt-form';
 import type { Debt, DebtEntry } from './types';
@@ -46,6 +47,8 @@ export default function DebtDetail({
     category_options,
     today,
 }: DebtDetailProps) {
+    const adjustment = useForm({ strategy: '' });
+    const [deferred, setDeferred] = useState(false);
     const [editing, setEditing] = useState(false);
     const [recording, setRecording] = useState(false);
     const [editingEntry, setEditingEntry] = useState<DebtEntry | null>(null);
@@ -76,7 +79,7 @@ export default function DebtDetail({
                 </header>
                 <div className="grid min-h-0 min-w-0 flex-1 gap-5 xl:grid-cols-[minmax(16rem,0.35fr)_minmax(0,1fr)] xl:grid-rows-[minmax(0,1fr)]">
                     <Card
-                        className="min-w-0 self-start"
+                        className="min-w-0 self-start xl:max-h-full xl:overflow-y-auto"
                         aria-label="Debt balance"
                     >
                         <CardHeader>
@@ -120,10 +123,94 @@ export default function DebtDetail({
                                 </p>
                                 <p className="type-meta text-muted-foreground">
                                     {debt.monthly_target_minor
-                                        ? `${formatMinorUnits(debt.monthly_target_minor, debt.currency)} target`
-                                        : 'No monthly target'}
+                                        ? `${formatMinorUnits(debt.monthly_target_minor, debt.currency)} scheduled`
+                                        : 'No scheduled payments'}
                                 </p>
                             </div>
+                            <div>
+                                <p className="type-meta text-muted-foreground">
+                                    Known interest{' '}
+                                    {debt.direction === 'owed'
+                                        ? 'paid'
+                                        : 'received'}
+                                </p>
+                                {formatMinorUnits(
+                                    debt.interest_total,
+                                    debt.currency,
+                                )}
+                                {debt.unknown_splits > 0 && (
+                                    <p className="type-meta">
+                                        {debt.unknown_splits} without a split
+                                    </p>
+                                )}
+                            </div>
+                            {debt.adjustment_pending && (
+                                <div className="grid gap-2 text-sm">
+                                    <strong>Adjustment pending</strong>
+                                    <p>
+                                        Reservations are capped at the remaining
+                                        balance. Choose how to update unpaid
+                                        installments.
+                                    </p>
+                                    {deferred ? (
+                                        <Button
+                                            variant="outline"
+                                            onClick={() => setDeferred(false)}
+                                        >
+                                            Review adjustment
+                                        </Button>
+                                    ) : (
+                                        <>
+                                            {['finish', 'reduce'].map(
+                                                (strategy) => (
+                                                    <Button
+                                                        key={strategy}
+                                                        variant="outline"
+                                                        disabled={
+                                                            adjustment.processing
+                                                        }
+                                                        onClick={() => {
+                                                            adjustment.transform(
+                                                                () => ({
+                                                                    strategy,
+                                                                }),
+                                                            );
+                                                            adjustment.put(
+                                                                adjust.url(
+                                                                    debt.id,
+                                                                ),
+                                                            );
+                                                        }}
+                                                    >
+                                                        {strategy === 'finish'
+                                                            ? 'Keep payments and adjust end'
+                                                            : 'Spread across remaining dates'}
+                                                    </Button>
+                                                ),
+                                            )}
+                                            <Button
+                                                variant="ghost"
+                                                onClick={() =>
+                                                    setDeferred(true)
+                                                }
+                                            >
+                                                Decide later
+                                            </Button>
+                                        </>
+                                    )}
+                                    {adjustment.errors.strategy}
+                                </div>
+                            )}
+                            {debt.plan && (
+                                <Link
+                                    className="underline"
+                                    href={recurring.url({
+                                        query: { plan: debt.plan.id },
+                                    })}
+                                >
+                                    View plan · {debt.plan.name}
+                                </Link>
+                            )}
                             <Badge variant="secondary">
                                 {debt.status === 'settled'
                                     ? 'Settled'
@@ -242,29 +329,35 @@ export default function DebtDetail({
                                                         debt.currency,
                                                     )}
                                                     {entry.kind ===
-                                                        'repayment' && (
-                                                        <div className="type-meta text-muted-foreground">
-                                                            <p>
-                                                                Principal{' '}
-                                                                {formatMinorUnits(
-                                                                    entry.principal_minor ??
-                                                                        entry.amount_minor,
-                                                                    debt.currency,
-                                                                )}
+                                                        'repayment' &&
+                                                        (entry.split_known ? (
+                                                            <div className="type-meta text-muted-foreground">
+                                                                <p>
+                                                                    Principal{' '}
+                                                                    {formatMinorUnits(
+                                                                        entry.principal_minor ??
+                                                                            entry.amount_minor,
+                                                                        debt.currency,
+                                                                    )}
+                                                                </p>
+                                                                <p>
+                                                                    Interest{' '}
+                                                                    {formatMinorUnits(
+                                                                        entry.interest_minor,
+                                                                        debt.currency,
+                                                                    )}
+                                                                </p>
+                                                            </div>
+                                                        ) : (
+                                                            <p className="type-meta">
+                                                                Interest unknown
                                                             </p>
-                                                            <p>
-                                                                Interest{' '}
-                                                                {formatMinorUnits(
-                                                                    entry.interest_minor,
-                                                                    debt.currency,
-                                                                )}
-                                                            </p>
-                                                        </div>
-                                                    )}
+                                                        ))}
                                                 </TableCell>
                                                 <TableCell className="text-right">
-                                                    {entry.kind !==
-                                                        'interest_charge' && (
+                                                    {(entry.transaction_id ||
+                                                        entry.kind ===
+                                                            'adjustment') && (
                                                         <Button
                                                             variant="ghost"
                                                             size="sm"

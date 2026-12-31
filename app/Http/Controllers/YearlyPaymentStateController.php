@@ -27,8 +27,9 @@ class YearlyPaymentStateController extends Controller
                 $occurrences->preserveMatches($request->user(), $yearlyPayment);
             }
             if ($active && $yearlyPayment->paused_on) {
+                $paid = $yearlyPayment->debt_id ? collect($occurrences->handle($request->user(), $today))->where('plan_id', $yearlyPayment->id)->pluck('scheduled_on')->all() : [];
                 foreach (Schedule::dates($yearlyPayment, $today->subDay()) as $date) {
-                    if ($date >= $yearlyPayment->paused_on) {
+                    if ($date >= $yearlyPayment->paused_on && ! in_array($date, $paid, true)) {
                         RecurringExpenseOccurrence::query()->firstOrCreate(['recurring_expense_id' => $yearlyPayment->id, 'scheduled_on' => $date], ['skipped' => true]);
                     }
                 }

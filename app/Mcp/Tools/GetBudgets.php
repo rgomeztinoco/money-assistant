@@ -24,7 +24,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsOpenWorld;
 use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
 #[Name('get_budgets')]
-#[Description('Read category limits, groups, net spending through today and remaining amounts in one currency. Defaults to PEN and the current reporting month. Supply month (YYYY-MM), or period and anchor (YYYY-MM-DD), or period custom with inclusive date_from and date_to up to one year. Pass category_id to focus the summary and include 12 previous equivalent periods. A null limit means no plan. Parents include children. Use the summary to avoid double counting. All amounts are exact minor-unit strings.')]
+#[Description('Read category limits, groups, budget consumption, outstanding reservations and available amounts in one currency. Defaults to PEN and the current reporting month. Supply month (YYYY-MM), or period and anchor (YYYY-MM-DD), or period custom with inclusive date_from and date_to up to one year. Pass category_id to focus the summary and include 12 previous equivalent periods. A null limit means no plan. Parents include children. Use the summary to avoid double counting. All amounts are exact minor-unit strings.')]
 #[IsReadOnly]
 #[IsDestructive(false)]
 #[IsIdempotent]
@@ -57,7 +57,7 @@ class GetBudgets extends Tool
                 'group' => $category['group'],
                 'override' => $category['override'],
                 'archived' => $category['archived'] ?? false,
-                ...Arr::only($row, ['limit_minor', 'actual_minor', 'remaining_minor']),
+                ...Arr::only($row, ['limit_minor', 'actual_minor', 'remaining_minor', 'planned_minor', 'available_minor']),
             ];
             if ($categoryId !== null) {
                 $scope = 'category';
@@ -71,7 +71,7 @@ class GetBudgets extends Tool
         return Response::structured([
             ...Arr::only($report, ['currency', 'today', 'period']),
             'scope' => $scope,
-            'summary' => Arr::only($summary, ['limit_minor', 'actual_minor', 'remaining_minor']),
+            'summary' => Arr::only($summary, ['limit_minor', 'actual_minor', 'remaining_minor', 'planned_minor', 'available_minor']),
             'categories' => $categories,
             ...$categoryId !== null ? ['history' => $summary['history']] : [],
         ]);
@@ -124,6 +124,8 @@ class GetBudgets extends Tool
             'limit_minor' => $schema->string()->nullable()->required(),
             'actual_minor' => $schema->string()->required(),
             'remaining_minor' => $schema->string()->nullable()->required(),
+            'planned_minor' => $schema->string()->required(),
+            'available_minor' => $schema->string()->nullable()->required(),
         ];
 
         return [

@@ -11,6 +11,7 @@ use App\Rules\CurrencyAmountRule;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 class SaveYearlyPaymentRequest extends FormRequest
 {
@@ -30,6 +31,8 @@ class SaveYearlyPaymentRequest extends FormRequest
         return [
             'frequency' => ['sometimes', Rule::in(['weekly', 'monthly', 'yearly'])],
             'category_id' => ['nullable', 'integer', Rule::exists('categories', 'id')->where('user_id', $this->user()->getKey())->whereNull('archived_at')],
+            'ends_on' => ['nullable', 'date_format:Y-m-d', 'prohibits:occurrence_count'],
+            'occurrence_count' => ['nullable', 'integer', 'min:1', 'max:1200'],
             'merchant' => ['nullable', 'string', 'max:255'],
             'first_due_on' => ['required_if:frequency,weekly,monthly', 'nullable', 'date_format:Y-m-d', 'after_or_equal:2000-01-01', 'before:2100-01-01'],
             'name' => ['required', 'string', 'max:255'],
@@ -69,8 +72,15 @@ class SaveYearlyPaymentRequest extends FormRequest
             }
         }
 
+        if ((isset($data['ends_on']) || isset($data['occurrence_count'])) && ! $first) {
+            throw ValidationException::withMessages(['first_due_on' => 'Choose a due date for a finite schedule.']);
+        }
+        if (isset($data['ends_on']) && $data['ends_on'] < $first) {
+            throw ValidationException::withMessages(['ends_on' => 'The end date must include the first payment.']);
+        }
+
         return [
-            'name' => $data['name'],
+            'ends_on' => $data['ends_on'] ?? null, 'occurrence_count' => $data['occurrence_count'] ?? null, 'name' => $data['name'],
             'amount_minor' => CurrencyAmount::minorUnits($data['amount'], $currency),
             'currency' => $currency->value,
             'cushion_minor' => $yearly ? CurrencyAmount::minorUnits($data['cushion'] ?? '0', $currency) : 0,

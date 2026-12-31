@@ -6,21 +6,62 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { formatContextualDate } from '@/lib/date-presentation';
-import { formatMinorUnits } from '@/lib/format-minor-units';
+import {
+    currencyUnitsToMinorUnits,
+    minorUnitsToCurrencyUnits,
+    formatMinorUnits,
+} from '@/lib/format-minor-units';
 import type { Occurrence } from '@/types/yearly-payment';
 
 function Bill({ bill }: { bill: Occurrence }) {
+    const [charge, setCharge] = useState(
+        minorUnitsToCurrencyUnits(bill.amount_minor),
+    );
+    const [paid, setPaid] = useState(
+        minorUnitsToCurrencyUnits(bill.outstanding_minor ?? bill.amount_minor),
+    );
+    const [interest, setInterest] = useState('');
+    const [cover, setCover] = useState(false);
     const [editing, setEditing] = useState(false);
     const form = useForm({
         scheduled_on: bill.scheduled_on,
         rescheduled_to: bill.due_on,
         action: '',
+        paid_on: '',
         transaction_id: null as number | null,
     });
     function save(action: string, id?: number) {
+        const part = currencyUnitsToMinorUnits(interest);
+
+        if (
+            ['confirm', 'match'].includes(action) &&
+            interest.trim() &&
+            (part === null || part < 0n)
+        ) {
+            form.setError(
+                'action',
+                'Enter nonnegative interest with up to two decimal places.',
+            );
+
+            return;
+        }
+
         form.transform((data) => ({
             ...data,
             action,
+            cover_next: cover,
+            interest_minor: ['match', 'confirm'].includes(action)
+                ? part?.toString()
+                : null,
+            amount_minor:
+                action === 'reschedule'
+                    ? currencyUnitsToMinorUnits(charge)?.toString()
+                    : null,
+            paid_minor:
+                action === 'confirm' ||
+                (action === 'match' && bill.payment_method === 'card')
+                    ? currencyUnitsToMinorUnits(paid)?.toString()
+                    : null,
             transaction_id: id ?? null,
         }));
         form.put(update.url(bill.plan_id), {
@@ -45,6 +86,10 @@ function Bill({ bill }: { bill: Occurrence }) {
                         >
                             {bill.status}
                         </Badge>
+                        {bill.incoming && 'Collection · '}
+                        {bill.installment &&
+                            bill.count &&
+                            bill.installment + ' of ' + bill.count + ' · '}
                         {formatContextualDate(bill.paid_on ?? bill.due_on)}
                         {bill.paid_on && (
                             <> · Due {formatContextualDate(bill.due_on)}</>
@@ -58,6 +103,74 @@ function Bill({ bill }: { bill: Occurrence }) {
                     )}
                 </p>
             </div>
+            {bill.debt_id &&
+                bill.status !== 'paid' &&
+                bill.status !== 'missed' && (
+                    <div className="grid gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                            <span className="type-meta">
+                                {formatMinorUnits(
+                                    bill.outstanding_minor ?? bill.amount_minor,
+                                    bill.currency,
+                                )}{' '}
+                                still due
+                            </span>
+                            <Input
+                                className="w-28"
+                                aria-label="Amount paid"
+                                value={paid}
+                                inputMode="decimal"
+                                onChange={(e) => setPaid(e.target.value)}
+                            />
+                            <Input
+                                aria-label="Interest included"
+                                placeholder="Interest (optional)"
+                                className="w-36"
+                                value={interest}
+                                inputMode="decimal"
+                                onChange={(e) => setInterest(e.target.value)}
+                            />
+                            <Input
+                                aria-label="Payment date"
+                                type="date"
+                                className="w-auto"
+                                value={form.data.paid_on}
+                                onChange={(e) =>
+                                    form.setData('paid_on', e.target.value)
+                                }
+                            />
+                            <Button
+                                size="sm"
+                                variant="outline"
+                                disabled={
+                                    form.processing ||
+                                    (currencyUnitsToMinorUnits(paid) ?? 0n) <=
+                                        0n
+                                }
+                                onClick={() => save('confirm')}
+                            >
+                                Confirm without transaction
+                            </Button>
+                        </div>
+                        <label className="flex gap-2 type-meta">
+                            <input
+                                type="checkbox"
+                                checked={cover}
+                                onChange={(e) => setCover(e.target.checked)}
+                            />
+                            Apply excess to following installments
+                        </label>
+                        {bill.payments?.length ? (
+                            <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => save('undo')}
+                            >
+                                Undo last match
+                            </Button>
+                        ) : null}
+                    </div>
+                )}
             {bill.candidates.map((charge) => (
                 <div
                     className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-muted p-2 text-sm"
@@ -71,10 +184,16 @@ function Bill({ bill }: { bill: Occurrence }) {
                     <Button
                         size="sm"
                         variant="outline"
-                        disabled={form.processing}
+                        disabled={
+                            form.processing ||
+                            (bill.payment_method === 'card' &&
+                                (currencyUnitsToMinorUnits(paid) ?? 0n) <= 0n)
+                        }
                         onClick={() => save('match', charge.id)}
                     >
-                        Match charge
+                        {bill.payment_method === 'card'
+                            ? 'Confirm card portion'
+                            : 'Match charge'}
                     </Button>
                 </div>
             ))}
@@ -91,6 +210,13 @@ function Bill({ bill }: { bill: Occurrence }) {
                 ) : editing ? (
                     <>
                         <Input
+                            aria-label="Installment amount"
+                            className="w-28"
+                            value={charge}
+                            inputMode="decimal"
+                            onChange={(e) => setCharge(e.target.value)}
+                        />
+                        <Input
                             aria-label="New due date"
                             type="date"
                             className="w-auto"
@@ -101,10 +227,13 @@ function Bill({ bill }: { bill: Occurrence }) {
                         />
                         <Button
                             size="sm"
-                            disabled={form.processing}
+                            disabled={
+                                form.processing ||
+                                (currencyUnitsToMinorUnits(charge) ?? 0n) <= 0n
+                            }
                             onClick={() => save('reschedule')}
                         >
-                            Save date
+                            Save changes
                         </Button>
                         <Button
                             size="sm"
@@ -121,7 +250,7 @@ function Bill({ bill }: { bill: Occurrence }) {
                             variant="outline"
                             onClick={() => setEditing(true)}
                         >
-                            Reschedule
+                            Edit date or amount
                         </Button>
                         <Button
                             size="sm"
@@ -151,7 +280,18 @@ export function Bills({ bills }: { bills: Occurrence[] }) {
             {!pending.length && <p className="py-4">No bills due.</p>}
             <ul className="divide-y">
                 {pending.map((b) => (
-                    <Bill bill={b} key={b.plan_id + '-' + b.scheduled_on} />
+                    <Bill
+                        bill={b}
+                        key={
+                            b.plan_id +
+                            '-' +
+                            b.scheduled_on +
+                            '-' +
+                            b.paid_minor +
+                            '-' +
+                            b.amount_minor
+                        }
+                    />
                 ))}
             </ul>
             {paid.length > 0 && (
@@ -161,7 +301,15 @@ export function Bills({ bills }: { bills: Occurrence[] }) {
                         {paid.map((b) => (
                             <Bill
                                 bill={b}
-                                key={b.plan_id + '-' + b.scheduled_on}
+                                key={
+                                    b.plan_id +
+                                    '-' +
+                                    b.scheduled_on +
+                                    '-' +
+                                    b.paid_minor +
+                                    '-' +
+                                    b.amount_minor
+                                }
                             />
                         ))}
                     </ul>

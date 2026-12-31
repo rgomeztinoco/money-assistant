@@ -1,4 +1,4 @@
-import { Head, Link, useForm } from '@inertiajs/react';
+import { Head, Link, useForm, usePage } from '@inertiajs/react';
 import { MoreHorizontal } from 'lucide-react';
 import { useState } from 'react';
 import InputError from '@/components/input-error';
@@ -54,12 +54,25 @@ import type { Debt } from './types';
 
 export default function Debts({
     debts,
+    purchase,
     today,
 }: {
     debts: Debt[];
+    purchase?: { id: number } | null;
     today: string;
 }) {
-    const [creating, setCreating] = useState(false);
+    const page = usePage<{
+        plan_options: { id: number; currency: string; name: string }[];
+    }>();
+    const planId = Number(
+        new URLSearchParams(page.url.split('?')[1]).get('plan'),
+    );
+    const plan =
+        !purchase && page.props.plan_options.find((item) => item.id === planId);
+    const [creating, setCreating] = useState(!!purchase || !!plan);
+    const [linkId, setLinkId] = useState('');
+    const linkedDebt = debts.find((item) => String(item.id) === linkId);
+
     const [editing, setEditing] = useState<Debt | null>(null);
     const [settling, setSettling] = useState<Debt | null>(null);
     const settlement = useForm<{ settlement?: string }>({});
@@ -86,12 +99,18 @@ export default function Debts({
             incomingTarget: 0n,
             paid: 0n,
             collected: 0n,
+            interest: 0n,
         };
 
         debts
             .filter((debt) => debt.currency === currency)
             .forEach((debt) => {
                 const owed = debt.direction === 'owed';
+
+                if (owed) {
+                    amounts.interest += BigInt(debt.interest_total);
+                }
+
                 amounts[owed ? 'owed' : 'receivable'] += BigInt(
                     debt.balance_minor,
                 );
@@ -199,6 +218,14 @@ export default function Debts({
                                                 ),
                                             )}
                                         </dl>
+                                        <p className="type-meta text-muted-foreground">
+                                            Known interest paid ·{' '}
+                                            {formatMinorUnits(
+                                                total.interest.toString(),
+                                                total.currency,
+                                            )}{' '}
+                                            all time
+                                        </p>
                                     </section>
                                 ))}
                             </CardContent>
@@ -250,6 +277,14 @@ export default function Debts({
                                                 </div>
                                             ))}
                                         </dl>
+                                        <p className="type-meta text-muted-foreground">
+                                            Known interest paid ·{' '}
+                                            {formatMinorUnits(
+                                                total.interest.toString(),
+                                                total.currency,
+                                            )}{' '}
+                                            all time
+                                        </p>
                                     </section>
                                 ))}
                             </CardContent>
@@ -333,7 +368,7 @@ export default function Debts({
                                                 Balance
                                             </TableHead>
                                             <TableHead className="w-40 text-right">
-                                                Monthly target
+                                                Scheduled this month
                                             </TableHead>
                                             <TableHead className="w-12">
                                                 <span className="sr-only">
@@ -375,7 +410,7 @@ export default function Debts({
                                                     {debt.monthly_target_minor ===
                                                     null ? (
                                                         <span className="text-muted-foreground">
-                                                            No target
+                                                            No plan
                                                         </span>
                                                     ) : (
                                                         formatMinorUnits(
@@ -516,15 +551,55 @@ export default function Debts({
                     </AlertDialogFooter>
                 </AlertDialogContent>
             </AlertDialog>
-            <Dialog open={creating} onOpenChange={setCreating}>
+            <Dialog
+                open={creating}
+                onOpenChange={(open) => {
+                    setCreating(open);
+
+                    if (!open) {
+                        setLinkId('');
+                    }
+                }}
+            >
                 <DialogContent className="max-h-[90svh] overflow-y-auto">
                     <DialogHeader>
-                        <DialogTitle>Add debt</DialogTitle>
+                        <DialogTitle>
+                            {plan ? 'Link to debt' : 'Add debt'}
+                        </DialogTitle>
                         <DialogDescription>
-                            Enter the current balance.
+                            {plan
+                                ? plan.name
+                                : 'Enter the total payable at opening, including any interest already in that total.'}
                         </DialogDescription>
                     </DialogHeader>
-                    <DebtForm today={today} />
+                    {plan && (
+                        <NativeSelect
+                            aria-label="Choose debt"
+                            value={linkId}
+                            onChange={(e) => setLinkId(e.target.value)}
+                            options={[
+                                { value: '', label: 'Create a new debt' },
+                                ...debts
+                                    .filter(
+                                        (d) =>
+                                            !d.plan &&
+                                            d.currency === plan.currency &&
+                                            d.status === 'active',
+                                    )
+                                    .map((d) => ({
+                                        value: String(d.id),
+                                        label: d.name,
+                                    })),
+                            ]}
+                        />
+                    )}
+                    <DebtForm
+                        key={linkId}
+                        debt={linkedDebt}
+                        planId={plan ? plan.id : undefined}
+                        today={today}
+                        onSaved={() => setCreating(false)}
+                    />
                 </DialogContent>
             </Dialog>
         </>

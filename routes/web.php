@@ -37,6 +37,7 @@ Route::middleware(['auth'])->group(function () {
     Route::post('budgets', [BudgetController::class, 'store'])->name('budgets.store');
     Route::put('budgets/{budget}', [BudgetController::class, 'update'])->whereNumber('budget')->name('budgets.update');
     Route::delete('budgets/{budget}', [BudgetController::class, 'destroy'])->whereNumber('budget')->name('budgets.destroy');
+    Route::put('debts/{debt}/plan', [DebtController::class, 'adjust'])->name('debts.adjust');
     Route::post('debts/{debt}/settle', [DebtController::class, 'settle'])->name('debts.settle');
     Route::post('debts/{debt}/entries', [DebtEntryController::class, 'store'])->name('debts.entries.store');
     Route::put('debts/{debt}/entries/{entry}', [DebtEntryController::class, 'update'])->name('debts.entries.update');

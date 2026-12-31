@@ -60,6 +60,13 @@ export function PaymentEditor({
         occurred_on: string;
     };
 }) {
+    const [endMode, setEndMode] = useState(
+        payment?.ends_on
+            ? 'date'
+            : payment?.occurrence_count
+              ? 'count'
+              : 'none',
+    );
     const [frequency, setFrequency] = useState<string>(
         payment?.frequency ?? 'monthly',
     );
@@ -361,6 +368,45 @@ export function PaymentEditor({
                             </FieldSet>
                         </>
                     )}
+                    <Field>
+                        <FieldLabel htmlFor="payment-end">Ends</FieldLabel>
+                        <NativeSelect
+                            id="payment-end"
+                            value={endMode}
+                            onChange={(e) => setEndMode(e.target.value)}
+                            options={[
+                                { value: 'none', label: 'Repeat indefinitely' },
+                                { value: 'date', label: 'On a date' },
+                                {
+                                    value: 'count',
+                                    label: 'After a number of payments',
+                                },
+                            ]}
+                        />
+                        {endMode === 'date' && (
+                            <Input
+                                aria-label="Last due date"
+                                name="ends_on"
+                                type="date"
+                                required
+                                defaultValue={payment?.ends_on ?? ''}
+                            />
+                        )}
+                        {endMode === 'count' && (
+                            <Input
+                                aria-label="Number of payments"
+                                name="occurrence_count"
+                                type="number"
+                                min={1}
+                                max={1200}
+                                required
+                                defaultValue={payment?.occurrence_count ?? ''}
+                            />
+                        )}
+                        <InputError
+                            message={errors.ends_on ?? errors.occurrence_count}
+                        />
+                    </Field>
                     <InputError message={errors.yearly_payment_id} />
                     <DialogFooter>
                         <Button type="submit" disabled={processing}>

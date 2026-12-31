@@ -3,6 +3,7 @@
 namespace App\Actions\StatementImports;
 
 use App\Actions\Categorization\ApplyMerchantRuleToTransaction;
+use App\Actions\RecurringExpenses\MatchInstallments;
 use App\CategoryAssignmentProvenance;
 use App\Contracts\StatementPdfExtractor;
 use App\Currency;
@@ -131,6 +132,7 @@ final class StatementImportWorkflow
                 $taxCategory = $this->activeCategoryNamed($owner, 'Taxes');
                 $feeCategory = $this->activeCategoryNamed($owner, 'Bank Fees');
 
+                $created = [];
                 foreach ($editedMovements as $movementIndex => $editedMovement) {
                     $sourceMovement = $editedMovement['source'];
                     $classification = $editedMovement['classification'];
@@ -160,6 +162,9 @@ final class StatementImportWorkflow
                         ),
                     };
 
+                    if ($editedMovement['resolution'] === StatementMovementResolution::Created && $transaction->kind === TransactionKind::Spending) {
+                        $created[] = $transaction->id;
+                    }
                     try {
                         StatementMovement::create([
                             'statement_import_id' => $statementImport->getKey(),
@@ -192,6 +197,8 @@ final class StatementImportWorkflow
                         throw $exception;
                     }
                 }
+
+                app(MatchInstallments::class)->automatic($owner, $created);
 
                 return $statementImport->load(['movements' => fn ($query) => $query->orderBy('position')]);
             });

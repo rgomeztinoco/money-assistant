@@ -261,3 +261,24 @@ test('the shared calendar blocks an overlong range and accepts a shorter selecti
         ->assertQueryStringHas('date_to', '2026-01-15')
         ->assertNoJavaScriptErrors();
 });
+
+test('a recurring payment links to a debt and explains its automatic allocation in the limit editor', function () {
+    $this->travelTo(CarbonImmutable::parse('2028-03-13 18:00 UTC'));
+    $owner = User::factory()->create();
+    $category = Category::factory()->for($owner, 'owner')->create(['name' => 'Supplies']);
+    $this->actingAs($owner)->post('/yearly-payments', ['name' => 'Studio pass', 'amount' => '120', 'currency' => 'PEN', 'frequency' => 'monthly', 'first_due_on' => '2028-03-18', 'category_id' => $category->id])->assertSessionHasNoErrors();
+    visit('/yearly-payments')->resize(1360, 860)
+        ->click('[aria-label="Actions for Studio pass"]')->click('Link to debt')
+        ->assertSelected('#plan-mode', 'link')->assertValue('#debt-name', 'Studio pass')
+        ->fill('#debt-opening', '360.00')->click('[role="dialog"] button[type="submit"]')
+        ->assertSee('View plan · Studio pass')->assertNoJavaScriptErrors();
+    visit('/budgets?month=2028-03')->resize(1360, 860)
+        ->assertSee('From recurring payments')->click('[aria-label="Show budget for Supplies"]')
+        ->assertSeeIn('[data-test="budget-details"]', 'Studio pass')
+        ->click('[aria-label="Actions for Supplies"]')->click('Set limit')
+        ->assertValue('#budget-amount', '120.00')->assertValue('#budget-available', '0.00')
+        ->fill('#budget-available', '35')->assertValue('#budget-amount', '155.00')
+        ->fill('#budget-amount', '190')->assertValue('#budget-available', '70.00')
+        ->press('Save limit')->assertSee('Budget limit added.')->assertNoJavaScriptErrors();
+    $this->assertDatabaseHas('budgets', ['category_id' => $category->id, 'limit_minor' => 19000]);
+});

@@ -3,8 +3,10 @@
 namespace App\Actions\Reporting;
 
 use App\Currency;
+use App\DebtDirection;
 use App\DebtEntryKind;
 use App\ExactInteger;
+use App\Models\DebtEntry;
 use App\Models\Transaction;
 use App\Models\User;
 use App\MovementDirection;
@@ -44,7 +46,7 @@ final class ReadPeriodSummary
                 $transaction->netSpendingAmount(),
             );
 
-            if ($transaction->kind === TransactionKind::Debt && $transaction->debtEntry?->kind === DebtEntryKind::Repayment) {
+            if ($transaction->debtEntry?->kind === DebtEntryKind::Repayment) {
                 if ($transaction->direction === MovementDirection::Debit) {
                     $paymentsMade = $paymentsMade->add($amount);
                 } else {
@@ -67,6 +69,21 @@ final class ReadPeriodSummary
                 $movedToSavings = $transaction->direction === MovementDirection::Credit
                     ? $movedToSavings->subtract($amount)
                     : $movedToSavings->add($amount);
+            }
+        }
+
+        $indirect = DebtEntry::query()->whereNull('transaction_id')->where('kind', DebtEntryKind::Repayment)
+            ->whereHas('debt', fn ($q) => $q->whereBelongsTo($owner, 'owner')->where('currency', $currency))
+            ->whereBetween('occurred_on', [$dateFrom->toDateString(), $dateTo->toDateString()])
+            ->with(['debt', 'cardPayment'])->get();
+        foreach ($indirect as $entry) {
+            if ($entry->isVoided()) {
+                continue;
+            }
+            if ($entry->debt->direction === DebtDirection::Owed) {
+                $paymentsMade = $paymentsMade->add(ExactInteger::from($entry->amount_minor));
+            } else {
+                $paymentsReceived = $paymentsReceived->add(ExactInteger::from($entry->amount_minor));
             }
         }
 
