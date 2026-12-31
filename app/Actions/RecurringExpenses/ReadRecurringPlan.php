@@ -4,8 +4,8 @@ namespace App\Actions\RecurringExpenses;
 
 use App\Actions\Categorization\ReadCategoryTaxonomy;
 use App\Actions\YearlyPayments\ReadYearlyPaymentPlan;
+use App\Models\RecurringExpense;
 use App\Models\User;
-use App\Models\YearlyPayment;
 use Carbon\CarbonImmutable;
 
 final class ReadRecurringPlan
@@ -16,10 +16,10 @@ final class ReadRecurringPlan
     {
         $plan = $this->annual->handle($owner);
         $annual = collect($plan['commitments'])->keyBy('id');
-        $payments = YearlyPayment::query()->whereBelongsTo($owner, 'owner')->orderBy('id')->get();
+        $payments = RecurringExpense::query()->whereBelongsTo($owner, 'owner')->orderBy('id')->get();
         $bills = $withBills ? $this->occurrences->handle($owner, CarbonImmutable::parse($plan['calculation_date'])->addDays(90), true) : [];
         $upcoming = collect($bills)->whereNull('transaction_id')->groupBy('plan_id');
-        $commitments = $payments->map(fn (YearlyPayment $payment) => [
+        $commitments = $payments->map(fn (RecurringExpense $payment) => [
             'id' => $payment->id,
             'name' => $payment->name,
             'amount_minor' => (string) $payment->amount_minor,

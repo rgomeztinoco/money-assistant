@@ -3,12 +3,12 @@
 namespace Database\Factories;
 
 use App\Currency;
+use App\Models\RecurringExpense;
 use App\Models\User;
-use App\Models\YearlyPayment;
 use Illuminate\Database\Eloquent\Factories\Factory;
 
-/** @extends Factory<YearlyPayment> */
-class YearlyPaymentFactory extends Factory
+/** @extends Factory<RecurringExpense> */
+class RecurringExpenseFactory extends Factory
 {
     /** @return array<string, mixed> */
     public function definition(): array

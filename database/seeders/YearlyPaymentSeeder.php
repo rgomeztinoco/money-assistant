@@ -2,8 +2,8 @@
 
 namespace Database\Seeders;
 
+use App\Models\RecurringExpense;
 use App\Models\User;
-use App\Models\YearlyPayment;
 use Illuminate\Database\Seeder;
 
 class YearlyPaymentSeeder extends Seeder
@@ -32,7 +32,7 @@ class YearlyPaymentSeeder extends Seeder
         ];
 
         foreach ($payments as $payment) {
-            YearlyPayment::query()->firstOrCreate(
+            RecurringExpense::query()->firstOrCreate(
                 ['user_id' => $owner->id, 'name' => $payment['name']],
                 $payment,
             );

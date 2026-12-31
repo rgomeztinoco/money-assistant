@@ -2,9 +2,9 @@
 
 use App\Models\Budget;
 use App\Models\Category;
+use App\Models\RecurringExpense;
 use App\Models\Transaction;
 use App\Models\User;
-use App\Models\YearlyPayment;
 use Carbon\CarbonImmutable;
 
 beforeEach(function () {
@@ -49,7 +49,7 @@ test('Home keeps the Pulse focused and every claim drills into Breakdown', funct
     ]);
 
     Budget::factory()->for($owner, 'owner')->create(['category_id' => $food->id, 'currency' => 'PEN', 'month' => '2026-08', 'limit_minor' => 10000]);
-    YearlyPayment::factory()->for($owner, 'owner')->create(['category_id' => $food->id, 'currency' => 'PEN', 'frequency' => 'monthly', 'first_due_on' => '2026-08-25', 'name' => 'Meal delivery', 'amount_minor' => 2500]);
+    RecurringExpense::factory()->for($owner, 'owner')->create(['category_id' => $food->id, 'currency' => 'PEN', 'frequency' => 'monthly', 'first_due_on' => '2026-08-25', 'name' => 'Meal delivery', 'amount_minor' => 2500]);
     $this->actingAs($owner);
 
     $page = visit('/');

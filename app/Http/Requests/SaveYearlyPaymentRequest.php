@@ -5,8 +5,8 @@ namespace App\Http\Requests;
 use App\Actions\RecurringExpenses\Schedule;
 use App\Currency;
 use App\CurrencyAmount;
+use App\Models\RecurringExpense;
 use App\Models\Transaction;
-use App\Models\YearlyPayment;
 use App\Rules\CurrencyAmountRule;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Http\FormRequest;
@@ -19,7 +19,7 @@ class SaveYearlyPaymentRequest extends FormRequest
         $payment = $this->route('yearly_payment');
 
         return $this->user() !== null && ($payment === null ||
-            ($payment instanceof YearlyPayment && $payment->user_id === $this->user()->getKey()));
+            ($payment instanceof RecurringExpense && $payment->user_id === $this->user()->getKey()));
     }
 
     /** @return array<string, array<mixed>> */
@@ -59,7 +59,7 @@ class SaveYearlyPaymentRequest extends FormRequest
             $today = CarbonImmutable::parse(now(config('app.reporting_timezone'))->toDateString());
             $anchor = $transaction?->occurred_on;
             $year = $anchor ? $anchor->year + 1 : $today->year;
-            if ($existing instanceof YearlyPayment && $existing->due_month_day === $due && $existing->first_due_on) {
+            if ($existing instanceof RecurringExpense && $existing->due_month_day === $due && $existing->first_due_on) {
                 $first = $existing->first_due_on;
             } else {
                 $first = Schedule::anniversary($due, $year)->toDateString();

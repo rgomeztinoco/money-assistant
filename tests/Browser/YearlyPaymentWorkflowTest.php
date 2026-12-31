@@ -1,8 +1,8 @@
 <?php
 
+use App\Models\RecurringExpense;
 use App\Models\Transaction;
 use App\Models\User;
-use App\Models\YearlyPayment;
 use App\Models\YearlyPaymentSetting;
 use Carbon\CarbonImmutable;
 use Database\Seeders\YearlyPaymentSeeder;
@@ -57,15 +57,15 @@ test('recurring expense forms add edit pause resume and update the planning assu
         ->click('Manage bills')
         ->assertSeeIn('[role="tab"][aria-selected="true"]:has-text("Active")', '1');
 
-    $this->assertDatabaseHas('yearly_payments', ['user_id' => $owner->id, 'name' => 'Medical estimate', 'amount_minor' => 120000, 'cushion_minor' => 12000, 'is_active' => true]);
+    $this->assertDatabaseHas('recurring_expenses', ['user_id' => $owner->id, 'name' => 'Medical estimate', 'amount_minor' => 120000, 'cushion_minor' => 12000, 'is_active' => true]);
     $this->assertDatabaseHas('yearly_payment_settings', ['user_id' => $owner->id, 'pen_per_usd' => '3.7500']);
 });
 
 test('the recurring expense planner shows full-year native targets and adds the PEN estimate once a rate is set', function () {
     $owner = User::factory()->create();
-    YearlyPayment::factory()->for($owner, 'owner')->create(['amount_minor' => 120000, 'cushion_minor' => 12000]);
-    YearlyPayment::factory()->for($owner, 'owner')->create(['amount_minor' => 12000, 'currency' => 'USD']);
-    YearlyPayment::factory()->for($owner, 'owner')->paused()->create(['amount_minor' => 90000, 'currency' => 'USD']);
+    RecurringExpense::factory()->for($owner, 'owner')->create(['amount_minor' => 120000, 'cushion_minor' => 12000]);
+    RecurringExpense::factory()->for($owner, 'owner')->create(['amount_minor' => 12000, 'currency' => 'USD']);
+    RecurringExpense::factory()->for($owner, 'owner')->paused()->create(['amount_minor' => 90000, 'currency' => 'USD']);
     $this->actingAs($owner);
 
     $annual = '[data-test="yearly-payments-annual-target"]';
@@ -87,7 +87,7 @@ test('the recurring expense planner shows full-year native targets and adds the 
 
 test('the mobile planner opens the editor and keeps exact values when validation fails', function () {
     $owner = User::factory()->create();
-    YearlyPayment::factory()->for($owner, 'owner')->create(['name' => 'Annual insurance', 'amount_minor' => 9007199254740993, 'cushion_minor' => 9007199254740993]);
+    RecurringExpense::factory()->for($owner, 'owner')->create(['name' => 'Annual insurance', 'amount_minor' => 9007199254740993, 'cushion_minor' => 9007199254740993]);
     YearlyPaymentSetting::factory()->for($owner, 'owner')->create(['pen_per_usd' => '3.7500']);
     $this->actingAs($owner);
 
@@ -149,7 +149,7 @@ test('Spending creates or links recurring expenses without leaving the filtered 
         ->click('Mark as recurring')
         ->assertValue('#yearly-payment-choice', 'new');
 
-    $payment = YearlyPayment::query()->where('user_id', $owner->id)->firstOrFail();
+    $payment = RecurringExpense::query()->where('user_id', $owner->id)->firstOrFail();
     $page->select('#yearly-payment-choice', (string) $payment->id)
         ->press('Link payment')
         ->assertSee('Recurring expense linked.')
@@ -167,17 +167,17 @@ test('Spending creates or links recurring expenses without leaving the filtered 
         ->assertValue('#transaction-search', 'Insurance')
         ->assertNoJavaScriptErrors();
 
-    expect($first->fresh()->yearly_payment_id)->toBe($payment->id);
-    expect($second->fresh()->yearly_payment_id)->toBe($payment->id);
-    $this->assertDatabaseCount('yearly_payments', 1);
-    $this->assertDatabaseHas('yearly_payments', ['id' => $payment->id, 'amount_minor' => 15000, 'due_month_day' => '11-05']);
+    expect($first->fresh()->recurring_expense_id)->toBe($payment->id);
+    expect($second->fresh()->recurring_expense_id)->toBe($payment->id);
+    $this->assertDatabaseCount('recurring_expenses', 1);
+    $this->assertDatabaseHas('recurring_expenses', ['id' => $payment->id, 'amount_minor' => 15000, 'due_month_day' => '11-05']);
 })->with(['transactions', 'breakdown']);
 
 test('desktop planner keeps its controls visible while the commitment table scrolls', function () {
     $owner = User::factory()->create(['email' => 'test@example.com']);
     $this->seed(YearlyPaymentSeeder::class);
-    YearlyPayment::factory()->count(30)->for($owner, 'owner')->create(['amount_minor' => 250]);
-    YearlyPayment::factory()->for($owner, 'owner')->paused()->create(['name' => 'Paused insurance']);
+    RecurringExpense::factory()->count(30)->for($owner, 'owner')->create(['amount_minor' => 250]);
+    RecurringExpense::factory()->for($owner, 'owner')->paused()->create(['name' => 'Paused insurance']);
     $this->actingAs($owner);
 
     visit('/yearly-payments')->resize(1280, 800)
@@ -221,7 +221,7 @@ test('recurring due dates offer valid days support leap day and can be cleared',
         ->assertPresent('[role="dialog"]')
         ->assertScript('document.querySelector("#payment-due-day").validity.valueMissing');
 
-    $this->assertDatabaseCount('yearly_payments', 0);
+    $this->assertDatabaseCount('recurring_expenses', 0);
 
     $page->select('#payment-due-month', '02')
         ->assertNotPresent('#payment-due-day option[value="30"]')
@@ -232,7 +232,7 @@ test('recurring due dates offer valid days support leap day and can be cleared',
         ->assertSee('Recurring expense added.')
         ->assertNotPresent('[role="dialog"]');
 
-    $this->assertDatabaseHas('yearly_payments', ['user_id' => $owner->id, 'name' => 'Annual renewal', 'due_month_day' => '02-29']);
+    $this->assertDatabaseHas('recurring_expenses', ['user_id' => $owner->id, 'name' => 'Annual renewal', 'due_month_day' => '02-29']);
 
     $page->click('[aria-label="Edit Annual renewal"]')
         ->assertValue('#payment-due-month', '02')
@@ -244,7 +244,7 @@ test('recurring due dates offer valid days support leap day and can be cleared',
         ->assertNotPresent('[role="dialog"]')
         ->assertNoJavaScriptErrors();
 
-    $this->assertDatabaseHas('yearly_payments', ['user_id' => $owner->id, 'name' => 'Annual renewal', 'due_month_day' => null]);
+    $this->assertDatabaseHas('recurring_expenses', ['user_id' => $owner->id, 'name' => 'Annual renewal', 'due_month_day' => null]);
 });
 
 test('monthly bills can be matched, undone and moved from the recurring expenses page', function () {

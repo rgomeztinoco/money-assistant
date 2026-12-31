@@ -2,8 +2,8 @@
 
 namespace App\Http\Requests;
 
+use App\Models\RecurringExpense;
 use App\Models\Transaction;
-use App\Models\YearlyPayment;
 use App\TransactionKind;
 use Illuminate\Validation\Rule;
 
@@ -23,7 +23,7 @@ class LinkTransactionYearlyPaymentRequest extends SaveYearlyPaymentRequest
     public function rules(): array
     {
         if ($this->filled('yearly_payment_id')) {
-            return ['yearly_payment_id' => ['required', 'integer', Rule::exists(YearlyPayment::class, 'id')->where('user_id', $this->user()->getKey())]];
+            return ['yearly_payment_id' => ['required', 'integer', Rule::exists(RecurringExpense::class, 'id')->where('user_id', $this->user()->getKey())]];
         }
 
         return parent::rules();

@@ -1,8 +1,8 @@
 <?php
 
+use App\Models\RecurringExpense;
 use App\Models\Transaction;
 use App\Models\User;
-use App\Models\YearlyPayment;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Inertia\Testing\AssertableInertia as Assert;
@@ -17,9 +17,9 @@ test('a past Spending Transaction creates an editable independent yearly payment
         'name' => 'Annual insurance', 'amount' => '1200.00', 'currency' => 'USD', 'cushion' => '20', 'due_month_day' => '09-10',
     ])->assertRedirect($workspace);
 
-    $payment = $transaction->fresh()->yearlyPayment;
+    $payment = $transaction->fresh()->recurringExpense;
     expect($transaction->fresh()->only(array_keys($before)))->toEqual($before);
-    $this->assertDatabaseHas('yearly_payments', ['id' => $payment->id, 'user_id' => $owner->id, 'name' => 'Annual insurance', 'amount_minor' => 120000, 'currency' => 'USD', 'cushion_minor' => 2000, 'due_month_day' => '09-10']);
+    $this->assertDatabaseHas('recurring_expenses', ['id' => $payment->id, 'user_id' => $owner->id, 'name' => 'Annual insurance', 'amount_minor' => 120000, 'currency' => 'USD', 'cushion_minor' => 2000, 'due_month_day' => '09-10']);
     $transaction->update(['amount_minor' => 900, 'description' => 'Corrected', 'voided_at' => now()]);
     expect($payment->fresh())->amount_minor->toBe(120000)->name->toBe('Annual insurance');
 });
@@ -27,7 +27,7 @@ test('a past Spending Transaction creates an editable independent yearly payment
 test('many Transactions link to one commitment without changing targets or suppressing reminders', function () {
     $this->travelTo(CarbonImmutable::parse('2026-12-20 12:00:00', 'America/Lima'));
     $owner = User::factory()->create();
-    $payment = YearlyPayment::factory()->for($owner, 'owner')->create(['due_month_day' => '01-05']);
+    $payment = RecurringExpense::factory()->for($owner, 'owner')->create(['due_month_day' => '01-05']);
     $transactions = Transaction::factory()->count(2)->for($owner, 'owner')->spending()->create();
 
     foreach ($transactions as $transaction) {
@@ -46,15 +46,15 @@ test('many Transactions link to one commitment without changing targets or suppr
 
 test('a linked Transaction cannot create another commitment or silently move to another commitment', function () {
     $owner = User::factory()->create();
-    $payment = YearlyPayment::factory()->for($owner, 'owner')->create();
-    $other = YearlyPayment::factory()->for($owner, 'owner')->create();
-    $transaction = Transaction::factory()->for($owner, 'owner')->spending()->create(['yearly_payment_id' => $payment->id]);
+    $payment = RecurringExpense::factory()->for($owner, 'owner')->create();
+    $other = RecurringExpense::factory()->for($owner, 'owner')->create();
+    $transaction = Transaction::factory()->for($owner, 'owner')->spending()->create(['recurring_expense_id' => $payment->id]);
 
     $this->actingAs($owner)->post(route('transactions.yearly_payment.store', $transaction), ['name' => 'Duplicate', 'amount' => '10', 'currency' => 'PEN'])->assertSessionHasErrors('yearly_payment_id');
     $this->post(route('transactions.yearly_payment.store', $transaction), ['yearly_payment_id' => $other->id])->assertSessionHasErrors('yearly_payment_id');
 
-    expect($transaction->fresh()->yearly_payment_id)->toBe($payment->id);
-    $this->assertDatabaseCount('yearly_payments', 2);
+    expect($transaction->fresh()->recurring_expense_id)->toBe($payment->id);
+    $this->assertDatabaseCount('recurring_expenses', 2);
 });
 
 test('yearly payment actions reject nonspending and voided Transactions', function (string $state, bool $voided) {
@@ -64,13 +64,13 @@ test('yearly payment actions reject nonspending and voided Transactions', functi
     $this->actingAs($owner)->getJson(route('transactions.yearly_payment.show', $transaction))->assertForbidden();
     $this->post(route('transactions.yearly_payment.store', $transaction), ['name' => 'Insurance', 'amount' => '10', 'currency' => 'PEN'])->assertForbidden();
 
-    $this->assertDatabaseCount('yearly_payments', 0);
+    $this->assertDatabaseCount('recurring_expenses', 0);
 })->with(['income' => ['income', false], 'refund' => ['refund', false], 'transfer' => ['transfer', false], 'voided' => ['spending', true]]);
 
 test('yearly payment actions isolate owners and require authentication', function () {
     $owner = User::factory()->create();
     $transaction = Transaction::factory()->for($owner, 'owner')->spending()->create();
-    $private = YearlyPayment::factory()->create();
+    $private = RecurringExpense::factory()->create();
 
     $this->get(route('transactions.yearly_payment.show', $transaction))->assertRedirect(route('login'));
     $this->post(route('transactions.yearly_payment.store', $transaction))->assertRedirect(route('login'));
@@ -79,7 +79,7 @@ test('yearly payment actions isolate owners and require authentication', functio
     $this->actingAs($owner)->getJson(route('transactions.yearly_payment.show', $transaction))->assertJsonCount(0, 'commitments');
     $this->post(route('transactions.yearly_payment.store', $transaction), ['yearly_payment_id' => $private->id])->assertSessionHasErrors('yearly_payment_id');
 
-    expect($transaction->fresh()->yearly_payment_id)->toBeNull();
+    expect($transaction->fresh()->recurring_expense_id)->toBeNull();
 });
 
 test('February 29 repeats annually and falls on February 28 in nonleap years', function () {
@@ -94,12 +94,15 @@ test('February 29 repeats annually and falls on February 28 in nonleap years', f
 
 test('upgrading existing due dates retains their month and day and all commitment values', function () {
     $owner = User::factory()->create();
-    $payment = YearlyPayment::factory()->for($owner, 'owner')->create(['name' => 'Insurance', 'amount_minor' => 12345, 'due_month_day' => null]);
+    $payment = RecurringExpense::factory()->for($owner, 'owner')->create(['name' => 'Insurance', 'amount_minor' => 12345, 'due_month_day' => null]);
+    $rename = require database_path('migrations/2026_12_31_000001_extend_yearly_payments_for_recurring_expenses.php');
+    $rename->down();
     $migration = require database_path('migrations/2026_10_16_020828_add_recurring_due_date_and_transaction_link_to_yearly_payments.php');
     $migration->down();
     DB::table('yearly_payments')->where('id', $payment->id)->update(['expected_due_on' => '2024-02-29']);
 
     $migration->up();
+    $rename->up();
 
-    $this->assertDatabaseHas('yearly_payments', ['id' => $payment->id, 'name' => 'Insurance', 'amount_minor' => 12345, 'due_month_day' => '02-29']);
+    $this->assertDatabaseHas('recurring_expenses', ['id' => $payment->id, 'name' => 'Insurance', 'amount_minor' => 12345, 'due_month_day' => '02-29']);
 });

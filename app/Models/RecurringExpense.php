@@ -3,7 +3,7 @@
 namespace App\Models;
 
 use App\Currency;
-use Database\Factories\YearlyPaymentFactory;
+use Database\Factories\RecurringExpenseFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -21,9 +21,9 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property bool $is_active
  */
 #[Fillable(['user_id', 'name', 'amount_minor', 'currency', 'cushion_minor', 'due_month_day', 'is_active', 'frequency', 'category_id', 'first_due_on', 'merchant', 'paused_on'])]
-class YearlyPayment extends Model
+class RecurringExpense extends Model
 {
-    /** @use HasFactory<YearlyPaymentFactory> */
+    /** @use HasFactory<RecurringExpenseFactory> */
     use HasFactory;
 
     protected $attributes = ['frequency' => 'yearly', 'first_due_on' => null, 'category_id' => null, 'merchant' => null, 'paused_on' => null];

@@ -244,7 +244,7 @@ final class ReadBudgets
                 'receiptBreakdown:id,transaction_id',
                 'receiptBreakdown.lineItems:id,receipt_breakdown_id,category_id,line_total_minor',
             ])
-            ->select(['id', 'occurred_on', 'amount_minor', 'direction', 'kind', 'category_id', 'yearly_payment_id'])
+            ->select(['id', 'occurred_on', 'amount_minor', 'direction', 'kind', 'category_id', 'recurring_expense_id'])
             ->lazyById();
 
         foreach ($transactions as $transaction) {
@@ -253,7 +253,7 @@ final class ReadBudgets
                     $categoryId = $matched[$transaction->id] ?? null;
                 }
                 if (is_int($categoryId) && $categories->has($categoryId)) {
-                    yield [$transaction->occurred_on, $categoryId, $amount, $transaction->id, $transaction->yearly_payment_id !== null];
+                    yield [$transaction->occurred_on, $categoryId, $amount, $transaction->id, $transaction->recurring_expense_id !== null];
                 }
             }
         }

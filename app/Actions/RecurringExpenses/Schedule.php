@@ -2,7 +2,7 @@
 
 namespace App\Actions\RecurringExpenses;
 
-use App\Models\YearlyPayment;
+use App\Models\RecurringExpense;
 use Carbon\CarbonImmutable;
 
 final class Schedule
@@ -15,7 +15,7 @@ final class Schedule
         return $date->day(min($day, $date->daysInMonth));
     }
 
-    public static function dates(YearlyPayment $plan, CarbonImmutable $through): \Generator
+    public static function dates(RecurringExpense $plan, CarbonImmutable $through): \Generator
     {
         if (! $plan->first_due_on) {
             return;
