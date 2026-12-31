@@ -3,6 +3,7 @@
 namespace App\Actions\Ledger;
 
 use App\Actions\Categorization\ApplyMerchantRuleToTransaction;
+use App\Actions\RecurringExpenses\MatchInstallments;
 use App\CategoryAssignmentProvenance;
 use App\Currency;
 use App\IncomeSource;
@@ -90,9 +91,14 @@ class RecordManualTransaction
                     ->all(),
             ]);
 
-            return $kind->supportsCategory() && ! $categorySpecified
+            $transaction = $kind->supportsCategory() && ! $categorySpecified
                 ? $this->applyMerchantRuleToTransaction->handle($transaction)
                 : $transaction;
+            if ($kind === TransactionKind::Spending) {
+                app(MatchInstallments::class)->automatic($owner, [$transaction->id]);
+            }
+
+            return $transaction->refresh();
         });
     }
 }

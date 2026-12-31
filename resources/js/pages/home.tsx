@@ -50,7 +50,7 @@ import { reportingQuery, reportingSelection } from '@/lib/reporting-query';
 import { periodBreakdownUrl } from '@/lib/transaction-filter-url';
 import { home } from '@/routes';
 import { index as budgetsIndex } from '@/routes/budgets';
-import { index as debtsIndex } from '@/routes/debts';
+import { show as showDebt, index as debtsIndex } from '@/routes/debts';
 import { create as createStatementImport } from '@/routes/statement_imports';
 import { index as yearlyPaymentsIndex } from '@/routes/yearly_payments';
 import type {
@@ -124,6 +124,7 @@ type DebtSummaryAmounts = {
 };
 type HomeProps = {
     debt_summary: {
+        adjustments: { id: number; name: string }[];
         target_month: string;
         PEN: DebtSummaryAmounts;
         USD: DebtSummaryAmounts;
@@ -942,6 +943,15 @@ function HomeDebtSummary({
                 </CardDescription>
             </CardHeader>
             <CardContent className="grid min-w-0 gap-3 px-4">
+                {summary.adjustments.map((item) => (
+                    <Link
+                        key={item.id}
+                        href={showDebt.url(item.id)}
+                        className="text-sm underline"
+                    >
+                        Adjustment pending · {item.name}
+                    </Link>
+                ))}
                 {(['PEN', 'USD'] as const)
                     .filter(
                         (currency) =>
@@ -960,13 +970,13 @@ function HomeDebtSummary({
                                             'I owe',
                                             'owed_minor',
                                             'outgoing_target_minor',
-                                            'Outgoing monthly target',
+                                            'Scheduled payments',
                                         ],
                                         [
                                             'Owed to me',
                                             'receivable_minor',
                                             'incoming_target_minor',
-                                            'Incoming monthly target',
+                                            'Scheduled collections',
                                         ],
                                     ] as const
                                 ).map(

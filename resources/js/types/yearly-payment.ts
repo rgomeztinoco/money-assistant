@@ -1,6 +1,11 @@
 import type { Currency } from '@/types';
 
 export type YearlyPayment = {
+    ends_on?: string | null;
+    occurrence_count?: number | null;
+    debt_id?: number | null;
+    incoming?: boolean;
+    adjustment_pending?: boolean;
     id: number;
     frequency: 'weekly' | 'monthly' | 'yearly';
     category_id: number | null;
@@ -59,7 +64,14 @@ export type Occurrence = {
     amount_minor: string;
     scheduled_on: string;
     due_on: string;
-    status: 'paid' | 'overdue' | 'planned';
+    status: 'paid' | 'overdue' | 'planned' | 'missed' | 'partial';
+    debt_id?: number;
+    installment?: number;
+    count?: number;
+    outstanding_minor?: string;
+    incoming?: boolean;
+    payment_method?: string;
+    payments?: { entry_id: number; date: string; amount_minor: string }[];
     paid_on: string | null;
     paid_minor: string | null;
     candidates: {

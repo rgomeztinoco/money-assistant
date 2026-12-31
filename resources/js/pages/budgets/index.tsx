@@ -28,7 +28,10 @@ import type {
 } from './budget-planning';
 import { BudgetTable } from './budget-table';
 
+import type { Commitment, EditorMonths } from './commitments';
+
 export type BudgetAmounts = {
+    commitments: Commitment[];
     limit_minor: string | null;
     actual_minor: string;
     available_minor: string | null;
@@ -72,6 +75,7 @@ export type Budget = CategoryReport & {
 };
 
 type BudgetsProps = {
+    editor_months: EditorMonths;
     classifications: Classification[];
     months: string[];
     currency: Currency;
@@ -85,6 +89,7 @@ type BudgetsProps = {
 };
 
 export default function Budgets({
+    editor_months,
     months,
     currency,
     classifications,
@@ -292,6 +297,7 @@ export default function Budgets({
 
                 {editing !== null && (
                     <BudgetEditor
+                        editorMonths={editor_months}
                         budget={editing.budget}
                         categoryId={editing.categoryId}
                         month={month}

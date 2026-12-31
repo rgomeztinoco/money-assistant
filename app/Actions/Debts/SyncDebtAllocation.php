@@ -29,7 +29,7 @@ class SyncDebtAllocation
 
             return;
         }
-        if ($transaction->kind !== TransactionKind::Debt) {
+        if ($transaction->kind !== TransactionKind::Debt && ! ($transaction->kind === TransactionKind::Spending && ($debtId || $entry))) {
             if ($debtId !== null || $kind !== null) {
                 throw ValidationException::withMessages(['kind' => 'Debt allocations require the Debt Kind.']);
             }
@@ -45,6 +45,9 @@ class SyncDebtAllocation
         if ($debt === null || $kind === null || in_array($kind, [DebtEntryKind::Adjustment, DebtEntryKind::InterestCharge], true)) {
             throw ValidationException::withMessages(['debt_id' => 'Choose a debt and funding or repayment allocation.']);
         }
+        if ($transaction->kind === TransactionKind::Spending && (! $debt->spendsRepayments() || $kind !== DebtEntryKind::Repayment)) {
+            throw ValidationException::withMessages([$entry ? 'unlink_debt' : 'kind' => 'Only outgoing spending repayments can be linked to a purchase.']);
+        }
         if ($transaction->currency !== $debt->currency) {
             throw ValidationException::withMessages(['currency' => 'The Transaction and debt must use the same currency.']);
         }
@@ -59,6 +62,10 @@ class SyncDebtAllocation
         }
         if ($interestIsNew && ($entry !== null || $kind !== DebtEntryKind::Repayment || DebtEntry::query()->where('confirmed_with_transaction_id', $transaction->id)->exists())) {
             throw ValidationException::withMessages(['interest_is_new' => 'Record additional charges separately once a payment is allocated.']);
+        }
+        $known = $interest !== null || ($entry->split_known ?? ($debt->repayment_mode === null || $kind === DebtEntryKind::Funding));
+        if ($principal === null && $interest !== null && $debt->repayment_mode) {
+            $principal = $transaction->amount_minor - $interest;
         }
         if ($principal === null && $interest === null) {
             $principal = ($entry->interest_minor ?? 0) === 0 ? $transaction->amount_minor : $entry->principal_minor;
@@ -76,11 +83,14 @@ class SyncDebtAllocation
             DebtEntry::create(['debt_id' => $debt->id, 'kind' => DebtEntryKind::InterestCharge, 'amount_minor' => $interest, 'occurred_on' => $transaction->occurred_on, 'confirmed_with_transaction_id' => $transaction->id, 'reason' => 'Interest confirmed with payment']);
         }
         $entry ??= new DebtEntry(['transaction_id' => $transaction->id]);
-        $entry->fill(['debt_id' => $debt->id, 'kind' => $kind, 'amount_minor' => $transaction->amount_minor, 'principal_minor' => $principal, 'interest_minor' => $interest, 'occurred_on' => $transaction->occurred_on]);
+        $entry->fill(['split_known' => $known, 'debt_id' => $debt->id, 'kind' => $kind, 'amount_minor' => $transaction->amount_minor, 'principal_minor' => $principal, 'interest_minor' => $interest, 'occurred_on' => $transaction->occurred_on]);
         if ($entry->isDirty(['debt_id', 'kind', 'principal_minor', 'interest_minor'])) {
             $transaction->updateTimestamps();
         }
         $balanceChanged = ! $entry->exists || $entry->isDirty(['debt_id', 'kind', 'amount_minor']);
+        if ($entry->installments && $entry->isDirty(['debt_id', 'kind', 'amount_minor'])) {
+            throw ValidationException::withMessages(['amount_minor' => 'Undo the installment match before reallocating this payment.']);
+        }
         $entry->save();
         if ($balanceChanged && $transaction->voided_at === null) {
             $debt->ensureNonNegativeBalance('amount_minor');

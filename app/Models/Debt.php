@@ -13,6 +13,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -26,7 +27,7 @@ use Illuminate\Validation\ValidationException;
  * @property int|null $monthly_target_minor
  * @property CarbonImmutable $opened_on
  */
-#[Fillable(['user_id', 'name', 'counterparty', 'direction', 'currency', 'opening_balance_minor', 'opened_on', 'monthly_target_minor'])]
+#[Fillable(['category_id', 'purchase_id', 'repayment_mode', 'user_id', 'name', 'counterparty', 'direction', 'currency', 'opening_balance_minor', 'opened_on', 'monthly_target_minor'])]
 class Debt extends Model
 {
     /** @use HasFactory<DebtFactory> */
@@ -44,12 +45,23 @@ class Debt extends Model
         return $this->hasMany(DebtEntry::class);
     }
 
+    /** @return HasOne<RecurringExpense, $this> */
+    public function plan(): HasOne
+    {
+        return $this->hasOne(RecurringExpense::class);
+    }
+
+    public function spendsRepayments(): bool
+    {
+        return $this->direction === DebtDirection::Owed && $this->repayment_mode === 'spending';
+    }
+
     public function balance(): ExactInteger
     {
         $this->loadMissing('entries.transaction');
         $balance = ExactInteger::from($this->opening_balance_minor);
         foreach ($this->entries as $entry) {
-            if ($entry->transaction_id !== null && $entry->transaction?->voided_at !== null) {
+            if ($entry->isVoided()) {
                 continue;
             }
             $amount = ExactInteger::from($entry->amount_minor);

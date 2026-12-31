@@ -38,6 +38,9 @@ class RecordDebtEntry
             if ($transaction->debtEntry()->exists() || $transaction->voided_at !== null) {
                 throw ValidationException::withMessages(['transaction_id' => 'Choose an active Transaction that has not already been allocated to a debt.']);
             }
+            if ($kind === DebtEntryKind::Repayment && $debt->spendsRepayments()) {
+                $categoryId ??= $transaction->category_id ?? $debt->category_id;
+            }
             $this->updateTransaction->handle(owner: $owner, transaction: $transaction, occurredOn: $transaction->occurred_on, amountMinor: $transaction->amount_minor,
                 currency: $transaction->currency, kind: TransactionKind::Debt, direction: $transaction->direction, description: $transaction->description,
                 incomeSource: null, transferPurpose: null, instrumentLabel: $transaction->instrument_label, instrumentLastFour: $transaction->instrument_last_four,

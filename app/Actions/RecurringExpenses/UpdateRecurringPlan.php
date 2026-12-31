@@ -12,7 +12,10 @@ use Illuminate\Validation\ValidationException;
 
 final class UpdateRecurringPlan
 {
-    public function __construct(private ReadOccurrences $occurrences) {}
+    public function __construct(
+        private ReadOccurrences $occurrences,
+        private MatchInstallments $installments,
+    ) {}
 
     public function handle(User $owner, RecurringExpense $plan, array $attributes): void
     {
@@ -20,7 +23,23 @@ final class UpdateRecurringPlan
             $payment = $this->lockedPlan($owner, $plan);
             $payment->fill($attributes);
             $scheduleChanged = $payment->isDirty(['frequency', 'first_due_on', 'due_month_day']);
-            if ($scheduleChanged || $payment->isDirty(['name', 'amount_minor', 'merchant', 'currency'])) {
+            if ($payment->isDirty(['ends_on', 'occurrence_count']) && ($last = Schedule::lastDate($payment))) {
+                $paid = collect($this->occurrences->handle($owner, CarbonImmutable::now(config('app.reporting_timezone'))))
+                    ->where('plan_id', $payment->id)->whereNotNull('paid_on')->max('scheduled_on');
+                if ($paid && $paid > $last->toDateString()) {
+                    throw ValidationException::withMessages(['ends_on' => 'The plan must include all paid installments.']);
+                }
+            }
+            if ($payment->debt_id) {
+                if ($scheduleChanged || $payment->isDirty('currency')) {
+                    throw ValidationException::withMessages(['first_due_on' => 'Linked plans keep their original dates and currency. Reschedule individual installments instead.']);
+                }
+                $payment->category_id ??= $payment->debt->category_id;
+                $payment->debt->update(['category_id' => $payment->category_id]);
+                if ($payment->isDirty(['amount_minor', 'occurrence_count'])) {
+                    $payment->final_amount_minor = null;
+                }
+            } elseif ($scheduleChanged || $payment->isDirty(['name', 'amount_minor', 'merchant', 'currency'])) {
                 $matches = $this->preserveMatches($owner, $payment);
                 if ($scheduleChanged && ! $payment->isDirty('currency')) {
                     $this->alignMatches($payment, $matches);
@@ -38,12 +57,15 @@ final class UpdateRecurringPlan
             if ($active === $yearlyPayment->is_active) {
                 return;
             }
-            if (! $active) {
+            if (! $active && ! $yearlyPayment->debt_id) {
                 $this->preserveMatches($owner, $yearlyPayment);
             }
             if ($active && $yearlyPayment->paused_on) {
+                $paid = $yearlyPayment->debt_id
+                    ? collect($this->occurrences->handle($owner, $today))->where('plan_id', $yearlyPayment->id)->whereNotNull('debt_id')->pluck('scheduled_on')->all()
+                    : [];
                 foreach (Schedule::dates($yearlyPayment, $today->subDay()) as $date) {
-                    if ($date >= $yearlyPayment->paused_on) {
+                    if ($date >= $yearlyPayment->paused_on && ! in_array($date, $paid, true)) {
                         RecurringExpenseOccurrence::query()->firstOrCreate(['recurring_expense_id' => $yearlyPayment->id, 'scheduled_on' => $date], ['skipped' => true]);
                     }
                 }
@@ -65,13 +87,39 @@ final class UpdateRecurringPlan
                 ->where('plan_id', $payment->id)
                 ->firstWhere('scheduled_on', $data['scheduled_on']);
 
-            if (! $bill
+            if (! $bill) {
+                throw ValidationException::withMessages(['action' => 'This bill or charge has changed. Refresh and try again.']);
+            }
+            $validMatch = $action === 'match' && in_array((int) $data['transaction_id'], array_column($bill['candidates'], 'id'), true);
+            if (isset($bill['debt_id'])) {
+                if ($action === 'undo' && $bill['payments']) {
+                    $this->installments->undo($payment, $bill);
+
+                    return;
+                }
+                if ($validMatch || ($action === 'confirm' && empty($data['transaction_id']))) {
+                    $this->installments->pay($owner, $payment, $bill, $data);
+
+                    return;
+                }
+                if (in_array($action, ['confirm', 'match', 'undo'], true)) {
+                    throw ValidationException::withMessages(['action' => 'Choose a valid installment payment.']);
+                }
+                if ($action === 'skip' && $bill['payments']) {
+                    throw ValidationException::withMessages(['action' => 'Undo the payment before skipping this installment.']);
+                }
+                if ($action === 'reschedule' && $data['rescheduled_to'] < $payment->debt->opened_on->toDateString()) {
+                    throw ValidationException::withMessages(['rescheduled_to' => 'Choose a date on or after opening.']);
+                }
+            }
+            if ($action === 'confirm'
+                || ($action === 'match' && ! $validMatch)
                 || ($action === 'undo') !== ($bill['status'] === 'paid')
-                || ($action === 'match' && ! in_array((int) $data['transaction_id'], array_column($bill['candidates'], 'id'), true))
             ) {
                 throw ValidationException::withMessages(['action' => 'This bill or charge has changed. Refresh and try again.']);
             }
             RecurringExpenseOccurrence::query()->updateOrCreate(['recurring_expense_id' => $payment->id, 'scheduled_on' => $bill['scheduled_on']], [
+                ...(isset($data['amount_minor']) && $action === 'reschedule' ? ['amount_minor' => $data['amount_minor']] : []),
                 'transaction_id' => $action === 'match' ? $data['transaction_id'] : null,
                 'skipped' => $action === 'skip',
                 'manual_only' => $action === 'undo',

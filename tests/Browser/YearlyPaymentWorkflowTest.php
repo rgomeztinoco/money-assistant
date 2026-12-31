@@ -256,8 +256,8 @@ test('monthly bills can be matched, undone and moved from the recurring expenses
         ->click('Add recurring expense')->fill('#payment-name', 'Home internet')->fill('#payment-amount', '90')->fill('#payment-first', '2026-10-08')->press('Add payment')
         ->assertSee('Recurring expense added.')->click('[role="tab"]:has-text("Bills")')->assertSee('Match charge')
         ->screenshot(filename: 'recurring-bills')->press('Match charge')->assertSee('Undo match')->assertSee('S/ 95.00')
-        ->press('Undo match')->assertSee('Match charge')->click('li:has-text("Match charge") button:has-text("Reschedule")')
-        ->fill('[aria-label="New due date"]', '2026-10-25')->press('Save date')->assertDontSee('Match charge')->assertNoJavaScriptErrors();
+        ->press('Undo match')->assertSee('Match charge')->click('li:has-text("Match charge") button:has-text("Edit date or amount")')
+        ->fill('[aria-label="New due date"]', '2026-10-25')->press('Save changes')->assertDontSee('Match charge')->assertNoJavaScriptErrors();
 });
 
 test('a paid bill remains visible with Undo when the new schedule starts next month', function () {

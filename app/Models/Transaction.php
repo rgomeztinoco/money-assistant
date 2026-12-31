@@ -119,18 +119,15 @@ class Transaction extends Model
     /** @return array{debt_id: int, debt_name: string, kind: string, principal_minor: string, interest_minor: string}|null */
     public function debtAllocation(): ?array
     {
-        if ($this->kind !== TransactionKind::Debt) {
-            return null;
-        }
         $entry = $this->debtEntry;
 
-        return $entry === null ? null : ['debt_id' => $entry->debt_id, 'debt_name' => $entry->debt->name, 'kind' => $entry->kind->value, 'principal_minor' => (string) $entry->principal_minor, 'interest_minor' => (string) $entry->interest_minor];
+        return $entry === null ? null : ['debt_id' => $entry->debt_id, 'debt_name' => $entry->debt->name, 'kind' => $entry->kind->value, 'principal_minor' => (string) $entry->principal_minor, 'interest_minor' => (string) $entry->interest_minor, ...($entry->split_known ? [] : ['split_known' => false])];
     }
 
     public function netSpendingAmount(): ExactInteger
     {
         if ($this->kind === TransactionKind::Debt) {
-            return $this->direction === MovementDirection::Debit && $this->debtEntry?->kind === DebtEntryKind::Repayment
+            return $this->direction === MovementDirection::Debit && $this->debtEntry?->kind === DebtEntryKind::Repayment && $this->debtEntry->debt->repayment_mode !== 'financed'
                 ? ExactInteger::from($this->debtEntry->interest_minor) : ExactInteger::from(0);
         }
 
@@ -228,7 +225,7 @@ class Transaction extends Model
         return $query->where(function (Builder $query): void {
             $query->whereIn('kind', [TransactionKind::Spending, TransactionKind::Refund])
                 ->orWhere(fn (Builder $query) => $query->where('kind', TransactionKind::Debt)->where('direction', MovementDirection::Debit)
-                    ->whereHas('debtEntry', fn (Builder $query) => $query->where('kind', DebtEntryKind::Repayment)->where('interest_minor', '>', 0)));
+                    ->whereHas('debtEntry', fn (Builder $query) => $query->where('kind', DebtEntryKind::Repayment)->where('interest_minor', '>', 0)->whereDoesntHave('debt', fn (Builder $query) => $query->where('repayment_mode', 'financed'))));
         });
     }
 

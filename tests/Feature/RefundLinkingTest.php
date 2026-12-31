@@ -275,20 +275,23 @@ test('void and restore recalculate excess warnings on every active linked Refund
     $category = Category::factory()->for($owner, 'owner')->create();
     $transactions = Transaction::factory()->for($owner, 'owner')->for($category)->pen();
     $spending = $transactions->spending()->create(['amount_minor' => 10000]);
-    $refunds = $transactions->refund()->count(2)->create(['amount_minor' => 6000]);
+    $refunds = $transactions->refund()->count(2)->create(['amount_minor' => 6000, 'occurred_on' => '2026-01-15']);
     $this->actingAs($owner);
     foreach ($refunds as $refund) {
         $this->put(route('transactions.update', $refund), refundEditData($refund, $spending))->assertSessionHasNoErrors();
     }
 
+    $attention = fn () => $this->get('/breakdown?period=month&anchor=2026-01-15&attention=1')->inertiaProps('attention_transaction_ids');
     $queue = fn () => app(ReadReviewQueue::class)->handle($owner);
     expect($queue()['unresolved_refund_relationship_count'])->toBe(2);
     foreach ([$refunds[1], $spending] as $transaction) {
         $this->post(route('transactions.void.store', $transaction))->assertSessionHasNoErrors();
-        expect($queue()['refund_relationships'])->toBe([])
+        expect($attention())->toBe([])
+            ->and($queue()['refund_relationships'])->toBe([])
             ->and($queue()['unresolved_refund_relationship_count'])->toBe(0);
         $this->delete(route('transactions.void.destroy', $transaction))->assertSessionHasNoErrors();
-        expect(array_column($queue()['refund_relationships'], 'overage_minor'))->toBe(['2000', '2000']);
+        expect($attention())->toEqualCanonicalizing($refunds->modelKeys())
+            ->and(array_column($queue()['refund_relationships'], 'overage_minor'))->toBe(['2000', '2000']);
     }
 });
 

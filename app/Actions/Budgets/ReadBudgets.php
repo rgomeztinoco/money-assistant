@@ -12,6 +12,7 @@ use App\Currency;
 use App\ExactInteger;
 use App\Models\Budget;
 use App\Models\Category;
+use App\Models\Debt;
 use App\Models\Transaction;
 use App\Models\User;
 use Carbon\CarbonImmutable;
@@ -52,7 +53,7 @@ final class ReadBudgets
         [
             'categories' => $categories,'categorySchedules' => $categorySchedules,'series' => $series,
             'summary' => $summary,'today' => $today,'uncovered' => $uncovered,'periodMonths' => $periodMonths,
-        ] = $this->calculate($owner, $currency, $period, $start, $this->occurrences->handle($owner, $period->dateTo));
+        ] = $this->calculate($owner, $currency, $period, $start, $this->occurrences->handle($owner, $period->dateTo->endOfMonth()));
         $activeOptions = $this->taxonomy->activeOptions($owner);
         $groups = $categories->map(fn (Category $category) => $category->budget_group
             ?? $categories[$category->parent_id]->budget_group
@@ -104,7 +105,7 @@ final class ReadBudgets
         return [
             'group_options' => array_map(fn (BudgetGroup $group) => ['value' => $group->value, 'label' => $group->name], BudgetGroup::cases()),
             'classifications' => $classifications,
-            'months' => $periodMonths,
+            'months' => $periodMonths, 'editor_months' => $series->map(fn (BudgetSeries $s) => $s->editorMonths($periodMonths)),
             'currency' => $currency->value,
             'period' => $period->data(),
             'currency_filter' => $currency->value,
@@ -169,37 +170,51 @@ final class ReadBudgets
 
         $uncovered = [];
         $matched = [];
-        foreach ($bills as $bill) {
-            if ($bill['currency'] !== $currency->value) {
+        $items = iterator_to_array(BudgetCommitments::items($bills, $currency, $period, $today));
+        $manual = $categorySchedules;
+        $automatic = [];
+        foreach ($items as $item) {
+            $date = $item['date'];
+            $month = substr($date, 0, 7);
+            $id = $item['category_id'];
+            if ($item['transaction_id']) {
+                $matched[$item['transaction_id']] = $id;
+            }
+            if (! $categories->has($id) || ! in_array($month, $periodMonths, true)) {
                 continue;
             }
-            if ($bill['transaction_id']) {
-                $matched[$bill['transaction_id']] = $bill['category_id'];
-
-                continue;
-            }
-            $id = $bill['category_id'];
-            $day = CarbonImmutable::parse($bill['due_on']);
-            $overdue = $day < $today && $today->between($period->dateFrom, $period->dateTo);
-            if ($overdue && $day < $period->dateFrom) {
-                $day = $today;
-            }
-            if (! $categories->has($id) || ! $day->between($period->dateFrom, $period->dateTo)) {
-                continue;
-            }
-            $date = $day->toDateString();
-            $month = $day->format('Y-m');
-            $amount = ExactInteger::from($bill['amount_minor']);
             $parentId = $categories[$id]->parent_id;
-            $series[$id]->reserve($date, $amount, $overdue);
-            if ($parentId !== null) {
-                $series[$parentId]->reserve($date, $amount, $overdue);
+            $auto = ! isset($manual[$id][$month]) && ! isset($manual[$parentId][$month]);
+            $amount = ExactInteger::from($item['amount_minor']);
+            $inside = $date >= $period->dateFrom->toDateString() && $date <= $period->dateTo->toDateString();
+            if ($auto) {
+                foreach (array_filter([$id, $parentId]) as $targetId) {
+                    $automatic[$targetId][$month]['total'] = ($automatic[$targetId][$month]['total'] ?? ExactInteger::from(0))->add($amount);
+                    if ($inside) {
+                        $automatic[$targetId][$month]['period'] = ($automatic[$targetId][$month]['period'] ?? ExactInteger::from(0))->add($amount);
+                    }
+                }
+                if ($inside) {
+                    $automatic[$id][$month]['direct'] = true;
+                }
             }
-            if (isset($categorySchedules[$id][$month]) || isset($categorySchedules[$parentId][$month])) {
-                $summary->reserve($date, $amount, $overdue);
+            foreach (array_filter([$series[$id], $series[$parentId] ?? null, $summary]) as $target) {
+                $target->includeCommitment($item, $auto);
+                if ($item['status'] !== 'paid') {
+                    $target->reserve($date, $amount, $item['status'] === 'overdue' && $inside);
+                } elseif ($item['indirect'] ?? false) {
+                    $target->spend($date, $amount, true);
+                }
             }
         }
-        foreach ($this->spending($owner, $currency, $start, $period->dateTo->min($today), $categories, $matched) as [$day, $id, $amount, $transactionId, $linked]) {
+        foreach ($automatic as $id => $months) {
+            foreach ($months as $month => $allocation) {
+                if (isset($allocation['direct'], $allocation['total'], $allocation['period'])) {
+                    $categorySchedules[$id][$month] = ['id' => -$id, 'automatic' => true, 'limit_minor' => $allocation['total']->value(), 'period_minor' => $allocation['period']->value()];
+                }
+            }
+        }
+        foreach ($this->spending($owner, $currency, $start, $period->dateTo->endOfMonth()->min($today), $categories, $matched) as [$day, $id, $amount, $transactionId, $linked]) {
             $recurring = $linked || array_key_exists($transactionId, $matched);
             $date = $day->toDateString();
             $month = $day->format('Y-m');
@@ -208,7 +223,7 @@ final class ReadBudgets
             if ($parentId !== null) {
                 $series[$parentId]->spend($date, $amount, $recurring);
             }
-            if ($day < $period->dateFrom) {
+            if ($day < $period->dateFrom || $day > $period->dateTo) {
                 continue;
             }
             $limited = isset($categorySchedules[$id][$month]);
@@ -238,6 +253,7 @@ final class ReadBudgets
             ->where('currency', $currency)
             ->whereNull('voided_at')
             ->whereHasSpendingContribution()
+            ->whereNotIn('id', Debt::query()->whereBelongsTo($owner, 'owner')->whereNotNull('purchase_id')->select('purchase_id'))
             ->whereBetween('occurred_on', [$from->toDateString(), $to->toDateString()])
             ->with([
                 'debtEntry',

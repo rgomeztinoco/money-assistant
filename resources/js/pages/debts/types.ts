@@ -1,6 +1,20 @@
 import type { Currency } from '@/types';
 
 export type Debt = {
+    category_id: number | null;
+    repayment_mode: 'spending' | 'financed' | null;
+    adjustment_pending: boolean;
+    interest_total: string;
+    unknown_splits: number;
+    plan: {
+        id: number;
+        name: string;
+        plan_type: string;
+        payment_method: string;
+        card_label: string | null;
+        first_due_on: string;
+        occurrence_count: number | null;
+    } | null;
     id: number;
     name: string;
     counterparty: string;
@@ -25,6 +39,7 @@ export type DebtEntry = {
     transaction_id: number | null;
     description: string | null;
     category_id: number | null;
+    split_known: boolean;
     voided: boolean;
 };
 export type DebtTransactionOption = {

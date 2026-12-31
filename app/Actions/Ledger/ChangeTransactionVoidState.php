@@ -36,6 +36,9 @@ class ChangeTransactionVoidState
                 : null;
             $currentTransaction->save();
             $debt?->ensureNonNegativeBalance('void_state');
+            foreach (Debt::whereBelongsTo($owner, 'owner')->whereHas('entries', fn ($q) => $q->where('card_payment_id', $currentTransaction->id))->lockForUpdate()->get() as $linked) {
+                $linked->ensureNonNegativeBalance('void_state');
+            }
 
             $this->refundReviews->handle($owner, $currentTransaction);
 

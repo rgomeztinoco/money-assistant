@@ -7,6 +7,8 @@ use App\CategoryAssignmentProvenance;
 use App\Currency;
 use App\DebtEntryKind;
 use App\IncomeSource;
+use App\Models\Debt;
+use App\Models\DebtEntry;
 use App\Models\Transaction;
 use App\Models\User;
 use App\MovementDirection;
@@ -59,6 +61,19 @@ class UpdateTransaction
                 ->firstOrFail();
             $this->validateClassification($owner, $currentTransaction, $kind, $currency, $originalSpendingId);
 
+            if (! $unlinkDebt && $kind === TransactionKind::Debt && $debtEntryKind === DebtEntryKind::Repayment && $debtId) {
+                $linked = Debt::query()->whereBelongsTo($owner, 'owner')->findOrFail($debtId);
+                if ($linked->spendsRepayments()) {
+                    $kind = TransactionKind::Spending;
+                    $categoryId ??= $currentTransaction->category_id ?? $linked->category_id;
+                }
+            }
+            if ($debtId && $this->hasInstallments($currentTransaction)) {
+                throw ValidationException::withMessages(['debt_id' => 'A financed purchase or allocated card transfer cannot also be a direct debt payment.']);
+            }
+            if (($currentTransaction->kind !== $kind || $currentTransaction->currency !== $currency || $currentTransaction->amount_minor !== $amountMinor || $currentTransaction->occurred_on->ne($occurredOn) || $currentTransaction->transfer_purpose !== $transferPurpose || $currentTransaction->direction !== $direction) && $this->hasInstallments($currentTransaction)) {
+                throw ValidationException::withMessages(['kind' => 'Unlink the installment plan or undo the card allocation before changing this movement.']);
+            }
             $previousKind = $currentTransaction->kind;
             $previousOriginalSpendingId = $currentTransaction->original_spending_id;
             $amountChanged = $currentTransaction->amount_minor !== $amountMinor;
@@ -128,6 +143,11 @@ class UpdateTransaction
         }, 3);
     }
 
+    private function hasInstallments(Transaction $transaction): bool
+    {
+        return Debt::where('purchase_id', $transaction->id)->exists() || DebtEntry::where('card_payment_id', $transaction->id)->exists();
+    }
+
     public function changeKind(
         User $owner,
         int $transactionId,
@@ -142,7 +162,7 @@ class UpdateTransaction
             if ($transaction->voided_at !== null) {
                 throw ValidationException::withMessages(['transaction' => 'A Voided Transaction cannot change Kind.']);
             }
-            if ($transaction->kind === TransactionKind::Debt || $kind === TransactionKind::Debt) {
+            if ($transaction->kind === TransactionKind::Debt || $kind === TransactionKind::Debt || $transaction->debtEntry()->exists() || $this->hasInstallments($transaction)) {
                 throw ValidationException::withMessages(['kind' => 'Change Debt Transactions in the app so their debt allocation stays consistent.']);
             }
             Validator::validate([
