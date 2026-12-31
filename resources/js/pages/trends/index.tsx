@@ -59,20 +59,22 @@ function PeriodSummary({
                               currency,
                           )}
                 </dd>
-                {summary && (
-                    <dd className="type-meta">
-                        Debt payments in selected period · Made{' '}
-                        {formatMinorUnits(
-                            summary.debt_payments_made_minor,
-                            currency,
-                        )}{' '}
-                        · Collected{' '}
-                        {formatMinorUnits(
-                            summary.debt_payments_received_minor,
-                            currency,
-                        )}
-                    </dd>
-                )}
+                {summary &&
+                    (summary.debt_payments_made_minor !== '0' ||
+                        summary.debt_payments_received_minor !== '0') && (
+                        <dd className="type-meta">
+                            Debt payments in selected period · Made{' '}
+                            {formatMinorUnits(
+                                summary.debt_payments_made_minor,
+                                currency,
+                            )}{' '}
+                            · Collected{' '}
+                            {formatMinorUnits(
+                                summary.debt_payments_received_minor,
+                                currency,
+                            )}
+                        </dd>
+                    )}
             </dl>
             <Button asChild size="icon" variant="ghost">
                 <Link
@@ -166,23 +168,31 @@ export default function Trends(props: TrendsProps) {
                     />
                 </div>
 
-                <div className="grid min-h-0 min-w-0 flex-1 gap-4 xl:grid-cols-[minmax(20rem,0.8fr)_minmax(36rem,1.2fr)] xl:grid-rows-[minmax(0,1fr)] xl:items-stretch xl:overflow-hidden">
-                    <aside
-                        className="min-h-0 min-w-0 xl:h-full"
-                        data-test="trends-overview-column"
+                <div className="grid min-h-0 min-w-0 flex-1 gap-4 xl:grid-cols-[minmax(21rem,0.86fr)_minmax(30rem,1.3fr)] xl:grid-rows-[minmax(0,1fr)] xl:items-stretch xl:overflow-hidden">
+                    <ChangeLedger
+                        key={[
+                            props.period.unit,
+                            props.period.date_from,
+                            props.period.date_to,
+                            props.currency_filter,
+                        ].join('/')}
+                        reports={reports}
+                        period={props.period}
+                        comparisons={props.comparison_periods}
+                        today={props.today}
                     >
                         <Card
-                            className="min-h-0 min-w-0 gap-0 overflow-hidden py-0 xl:h-full"
+                            className="min-h-0 min-w-0 gap-0 overflow-y-auto py-0 xl:h-full"
                             data-test="trends-overview-card"
                         >
-                            <CardContent className="flex h-full min-h-0 flex-col gap-6 p-4 sm:p-6">
+                            <CardContent className="flex h-full min-h-0 flex-col gap-4 p-4 sm:p-5">
                                 <section
                                     className="grid shrink-0 gap-3"
                                     data-test="trends-net-spending"
                                 >
                                     <div>
                                         <h2 className="type-section-title">
-                                            Net spending
+                                            Total net spending
                                         </h2>
                                         <p className="type-subtitle">
                                             {formatReportingPeriod(
@@ -211,13 +221,7 @@ export default function Trends(props: TrendsProps) {
                                 <MonthlyContextChart reports={reports} />
                             </CardContent>
                         </Card>
-                    </aside>
-
-                    <ChangeLedger
-                        currencyFilter={props.currency_filter}
-                        period={props.period}
-                        reports={reports}
-                    />
+                    </ChangeLedger>
                 </div>
             </main>
         </>

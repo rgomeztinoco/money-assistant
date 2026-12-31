@@ -282,7 +282,10 @@ final class ReadTrends
                 ? 0
                 : ($left['kind'] === 'category' ? -1 : 1);
         });
-        $findings = array_values(Arr::take($findings, 6));
+        $counts = ['merchant' => 0, 'category' => 0];
+        $findings = array_values(array_filter($findings, static function (array $finding) use (&$counts): bool {
+            return ++$counts[$finding['kind']] <= 6;
+        }));
 
         if (isset($findings[0]) && ! str_starts_with($findings[0]['change_minor'], '-')) {
             $findings[0]['scenario'] = ['difference_minor' => $findings[0]['change_minor']];

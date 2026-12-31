@@ -97,9 +97,9 @@ export function MonthlyContextChart({
             data-test="trends-monthly-context"
         >
             <div className="shrink-0">
-                <h2 className="type-section-title">Monthly context</h2>
+                <h2 className="type-section-title">Monthly spending</h2>
                 <p className="type-subtitle">
-                    Previous six months and the current month.
+                    Six previous months and the last month in view.
                 </p>
             </div>
 
@@ -114,7 +114,6 @@ export function MonthlyContextChart({
                         className="h-52 w-full max-w-full min-w-0 xl:h-full xl:min-h-40 xl:flex-1"
                         role="img"
                         aria-label={`Seven-month Net Spending context in ${currencies.join(' and ')}`}
-                        data-stacked={currencies.length > 1 ? 'true' : 'false'}
                     >
                         <BarChart
                             accessibilityLayer
@@ -160,11 +159,6 @@ export function MonthlyContextChart({
                                     key={currency}
                                     dataKey={currency}
                                     name={currency}
-                                    stackId={
-                                        currencies.length > 1
-                                            ? 'spending'
-                                            : undefined
-                                    }
                                     fill={`var(--color-${currency})`}
                                     radius={[3, 3, 3, 3]}
                                     maxBarSize={36}

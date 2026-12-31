@@ -16,125 +16,44 @@ use App\Models\Transaction;
 use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Arr;
 
 final class ReadBudgets
 {
     public function __construct(
         private NetSpendingAllocation $netSpendingAllocation,
-        private ReadCategoryTaxonomy $taxonomy, private ReadOccurrences $occurrences,
+        private ReadCategoryTaxonomy $taxonomy,
+        private ReadOccurrences $occurrences,
     ) {}
 
-    public function handle(User $owner, Currency $currency, ReportingPeriod $period, ?array $bills = null): array
+    public function snapshot(User $owner, Currency $currency, ReportingPeriod $period, array $bills): array
     {
-        $today = CarbonImmutable::parse(now(config('app.reporting_timezone'))->toDateString(), config('app.timezone'));
+        $data = $this->calculate($owner, $currency, $period, $period->dateFrom, $bills);
+        $rows = [];
+        foreach (array_keys($data['categorySchedules']) as $id) {
+            $category = $data['categories'][$id];
+            $parent = $data['categories']->get($category->parent_id);
+            $report = $data['series'][$id]->report($period, $data['today']);
+            $rows[] = ['name' => $parent === null ? $category->name : $parent->name.' > '.$category->name, 'available_minor' => $report['available_minor']];
+        }
+        usort($rows, fn (array $a, array $b) => bccomp($a['available_minor'], $b['available_minor']));
+
+        return [
+            'currency' => $currency->value,
+            ...Arr::only($data['summary']->report($period, $data['today']), ['actual_minor', 'available_minor', 'planned_minor', 'limit_minor']),
+            'categories' => $rows,
+        ];
+    }
+
+    public function handle(User $owner, Currency $currency, ReportingPeriod $period): array
+    {
         $periods = EquivalentPeriods::forPeriod($period, 12);
         $start = $periods->all()[$periods->comparisonCount()][0]->max(CarbonImmutable::parse('0001-01-01'));
-        $categories = Category::query()
-            ->whereBelongsTo($owner, 'owner')
-            ->get(['id', 'parent_id', 'name', 'archived_at', 'budget_group'])
-            ->keyBy('id');
-        $changes = Budget::query()
-            ->whereBelongsTo($owner, 'owner')
-            ->where('currency', $currency)
-            ->where('month', '<=', $period->dateTo->format('Y-m'))
-            ->orderBy('month')
-            ->get();
-        $series = $categories->map(fn () => new BudgetSeries);
-        $summary = new BudgetSeries;
-        $effectiveLimits = [];
-        $periodMonths = [];
-        $categorySchedules = [];
-        $index = 0;
-        for ($date = $start->startOfMonth(); $date <= $period->dateTo; $date = $date->addMonth()) {
-            $month = $date->format('Y-m');
-            while (isset($changes[$index]) && $changes[$index]->month <= $month) {
-                $change = $changes[$index++];
-                if ($change->limit_minor > 0 && $categories->has($change->category_id)) {
-                    $effectiveLimits[$change->category_id] = $change;
-                } else {
-                    unset($effectiveLimits[$change->category_id]);
-                }
-            }
-
-            $inPeriod = $date->endOfMonth() >= $period->dateFrom;
-            if ($inPeriod) {
-                $periodMonths[] = $month;
-            }
-            foreach ($effectiveLimits as $id => $budget) {
-                $series[$id]->plan($month, $budget->limit_minor);
-                if ($inPeriod && ! isset($effectiveLimits[$categories[$id]->parent_id])) {
-                    $summary->plan($month, $budget->limit_minor);
-                }
-
-                if ($inPeriod) {
-                    $days = $date->endOfMonth()->min($period->dateTo)->day - $date->max($period->dateFrom)->day + 1;
-                    $categorySchedules[$id][$month] = [
-                        'id' => $budget->id,
-                        'limit_minor' => (string) $budget->limit_minor,
-                        'period_minor' => BudgetSeries::prorate(ExactInteger::from($budget->limit_minor), $days, $date->daysInMonth)->value(),
-                    ];
-                }
-            }
-        }
-
+        [
+            'categories' => $categories,'categorySchedules' => $categorySchedules,'series' => $series,
+            'summary' => $summary,'today' => $today,'uncovered' => $uncovered,'periodMonths' => $periodMonths,
+        ] = $this->calculate($owner, $currency, $period, $start, $this->occurrences->handle($owner, $period->dateTo));
         $activeOptions = $this->taxonomy->activeOptions($owner);
-        $uncovered = [];
-        $bills ??= $this->occurrences->handle($owner, $period->dateTo);
-        $matched = [];
-        foreach ($bills as $bill) {
-            if ($bill['currency'] !== $currency->value) {
-                continue;
-            }
-            if ($bill['transaction_id']) {
-                $matched[$bill['transaction_id']] = $bill['category_id'];
-
-                continue;
-            }
-            $id = $bill['category_id'];
-            $day = CarbonImmutable::parse($bill['due_on']);
-            $overdue = $day < $today && $today->between($period->dateFrom, $period->dateTo);
-            if ($overdue && $day < $period->dateFrom) {
-                $day = $today;
-            }
-            if (! $categories->has($id) || ! $day->between($period->dateFrom, $period->dateTo)) {
-                continue;
-            }
-            $date = $day->toDateString();
-            $month = $day->format('Y-m');
-            $amount = ExactInteger::from($bill['amount_minor']);
-            $parentId = $categories[$id]->parent_id;
-            $series[$id]->reserve($date, $amount, $overdue);
-            if ($parentId !== null) {
-                $series[$parentId]->reserve($date, $amount, $overdue);
-            }
-            if (isset($categorySchedules[$id][$month]) || isset($categorySchedules[$parentId][$month])) {
-                $summary->reserve($date, $amount, $overdue);
-            }
-        }
-        foreach ($this->spending($owner, $currency, $start, $period->dateTo->min($today), $categories, $matched) as [$day, $id, $amount, $transactionId, $linked]) {
-            $recurring = $linked || array_key_exists($transactionId, $matched);
-            $date = $day->toDateString();
-            $month = $day->format('Y-m');
-            $parentId = $categories[$id]->parent_id;
-            $series[$id]->spend($date, $amount, $recurring);
-            if ($parentId !== null) {
-                $series[$parentId]->spend($date, $amount, $recurring);
-            }
-            if ($day < $period->dateFrom) {
-                continue;
-            }
-            $limited = isset($categorySchedules[$id][$month]);
-            if (! $limited) {
-                $uncovered[$id] = ($uncovered[$id] ?? ExactInteger::from(0))->add($amount);
-                if ($parentId !== null) {
-                    $uncovered[$parentId] = ($uncovered[$parentId] ?? ExactInteger::from(0))->add($amount);
-                }
-            }
-            if ($limited || isset($categorySchedules[$parentId][$month]) || ($categorySchedules === [] && $categories[$parentId ?? $id]->archived_at === null)) {
-                $summary->spend($date, $amount, $recurring);
-            }
-        }
-
         $groups = $categories->map(fn (Category $category) => $category->budget_group
             ?? $categories[$category->parent_id]->budget_group
             ?? BudgetGroup::Unclassified->value);
@@ -195,6 +114,116 @@ final class ReadBudgets
             'category_options' => $options,
             'unbudgeted' => $unbudgeted,
         ];
+    }
+
+    private function calculate(User $owner, Currency $currency, ReportingPeriod $period, CarbonImmutable $start, array $bills): array
+    {
+        $today = CarbonImmutable::parse(now(config('app.reporting_timezone'))->toDateString(), config('app.timezone'));
+        $categories = Category::query()
+            ->whereBelongsTo($owner, 'owner')
+            ->get(['id', 'parent_id', 'name', 'archived_at', 'budget_group'])
+            ->keyBy('id');
+        $changes = Budget::query()
+            ->whereBelongsTo($owner, 'owner')
+            ->where('currency', $currency)
+            ->where('month', '<=', $period->dateTo->format('Y-m'))
+            ->orderBy('month')
+            ->get();
+        $series = $categories->map(fn () => new BudgetSeries);
+        $summary = new BudgetSeries;
+        $effectiveLimits = [];
+        $periodMonths = [];
+        $categorySchedules = [];
+        $index = 0;
+        for ($date = $start->startOfMonth(); $date <= $period->dateTo; $date = $date->addMonth()) {
+            $month = $date->format('Y-m');
+            while (isset($changes[$index]) && $changes[$index]->month <= $month) {
+                $change = $changes[$index++];
+                if ($change->limit_minor > 0 && $categories->has($change->category_id)) {
+                    $effectiveLimits[$change->category_id] = $change;
+                } else {
+                    unset($effectiveLimits[$change->category_id]);
+                }
+            }
+
+            $inPeriod = $date->endOfMonth() >= $period->dateFrom;
+            if ($inPeriod) {
+                $periodMonths[] = $month;
+            }
+            foreach ($effectiveLimits as $id => $budget) {
+                $series[$id]->plan($month, $budget->limit_minor);
+                if ($inPeriod && ! isset($effectiveLimits[$categories[$id]->parent_id])) {
+                    $summary->plan($month, $budget->limit_minor);
+                }
+
+                if ($inPeriod) {
+                    $days = $date->endOfMonth()->min($period->dateTo)->day - $date->max($period->dateFrom)->day + 1;
+                    $categorySchedules[$id][$month] = [
+                        'id' => $budget->id,
+                        'limit_minor' => (string) $budget->limit_minor,
+                        'period_minor' => BudgetSeries::prorate(ExactInteger::from($budget->limit_minor), $days, $date->daysInMonth)->value(),
+                    ];
+                }
+            }
+        }
+
+        $uncovered = [];
+        $matched = [];
+        foreach ($bills as $bill) {
+            if ($bill['currency'] !== $currency->value) {
+                continue;
+            }
+            if ($bill['transaction_id']) {
+                $matched[$bill['transaction_id']] = $bill['category_id'];
+
+                continue;
+            }
+            $id = $bill['category_id'];
+            $day = CarbonImmutable::parse($bill['due_on']);
+            $overdue = $day < $today && $today->between($period->dateFrom, $period->dateTo);
+            if ($overdue && $day < $period->dateFrom) {
+                $day = $today;
+            }
+            if (! $categories->has($id) || ! $day->between($period->dateFrom, $period->dateTo)) {
+                continue;
+            }
+            $date = $day->toDateString();
+            $month = $day->format('Y-m');
+            $amount = ExactInteger::from($bill['amount_minor']);
+            $parentId = $categories[$id]->parent_id;
+            $series[$id]->reserve($date, $amount, $overdue);
+            if ($parentId !== null) {
+                $series[$parentId]->reserve($date, $amount, $overdue);
+            }
+            if (isset($categorySchedules[$id][$month]) || isset($categorySchedules[$parentId][$month])) {
+                $summary->reserve($date, $amount, $overdue);
+            }
+        }
+        foreach ($this->spending($owner, $currency, $start, $period->dateTo->min($today), $categories, $matched) as [$day, $id, $amount, $transactionId, $linked]) {
+            $recurring = $linked || array_key_exists($transactionId, $matched);
+            $date = $day->toDateString();
+            $month = $day->format('Y-m');
+            $parentId = $categories[$id]->parent_id;
+            $series[$id]->spend($date, $amount, $recurring);
+            if ($parentId !== null) {
+                $series[$parentId]->spend($date, $amount, $recurring);
+            }
+            if ($day < $period->dateFrom) {
+                continue;
+            }
+            $limited = isset($categorySchedules[$id][$month]);
+            if (! $limited) {
+                $uncovered[$id] = ($uncovered[$id] ?? ExactInteger::from(0))->add($amount);
+                if ($parentId !== null) {
+                    $uncovered[$parentId] = ($uncovered[$parentId] ?? ExactInteger::from(0))->add($amount);
+                }
+            }
+            if ($limited || isset($categorySchedules[$parentId][$month]) || ($categorySchedules === [] && $categories[$parentId ?? $id]->archived_at === null)) {
+                $summary->spend($date, $amount, $recurring);
+            }
+        }
+
+        return compact('categories', 'categorySchedules', 'series', 'summary', 'today', 'uncovered', 'periodMonths');
     }
 
     private function spending(
