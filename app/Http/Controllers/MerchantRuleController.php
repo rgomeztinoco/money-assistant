@@ -63,7 +63,7 @@ class MerchantRuleController extends Controller
             $rule = $this->save($request);
 
             $appliedCount = $request->boolean('apply_existing') && $rule->enabled
-                ? $this->matchingMerchantTransactions->apply($request->user(), $rule)
+                ? $this->matchingMerchantTransactions->apply($request->user(), $rule, $request->integer('source_transaction_id') ?: null)
                 : 0;
 
             return [$rule, $appliedCount];
@@ -75,7 +75,8 @@ class MerchantRuleController extends Controller
             : null;
         $offerHistoricalApply = $rule->enabled
             && ! $request->boolean('apply_existing')
-            && $sourceTransactionId !== null;
+            && $sourceTransactionId !== null
+            && $this->matchingMerchantTransactions->preview($request->user(), $rule->merchant, $rule->transaction_kind, $rule->currency, $rule->id, (int) $sourceTransactionId, $rule->category_id)['count'] > 0;
 
         Inertia::flash('toast', [
             'type' => 'success',
@@ -83,7 +84,7 @@ class MerchantRuleController extends Controller
                 ? trans_choice('{1} Merchant Rule created and 1 Transaction updated.|[2,*] Merchant Rule created and :count Transactions updated.', $appliedCount, ['count' => $appliedCount])
                 : ($offerHistoricalApply ? __('Merchant Rule created for future Transactions.') : __('Merchant Rule created.')),
             ...($source !== null ? ['description' => "{$source->description} (#{$source->id})"] : []),
-            ...($offerHistoricalApply ? ['action' => ['type' => 'apply_existing_merchant_rule', 'rule_id' => $rule->id]] : []),
+            ...($offerHistoricalApply ? ['action' => ['type' => 'apply_existing_merchant_rule', 'rule_id' => $rule->id, 'source_transaction_id' => (int) $sourceTransactionId]] : []),
         ]);
 
         return back(fallback: route('merchant_rules.index'));
@@ -93,6 +94,8 @@ class MerchantRuleController extends Controller
     {
         $validated = $request->validate([
             'merchant' => ['required', 'string', 'max:255'],
+            'source_transaction_id' => ['nullable', 'integer'],
+            'category_id' => ['nullable', 'integer'],
             'transaction_kind' => ['nullable', 'in:spending,refund'],
             'currency' => ['nullable', 'in:PEN,USD'],
         ]);
@@ -103,6 +106,8 @@ class MerchantRuleController extends Controller
                 $validated['merchant'],
                 isset($validated['transaction_kind']) ? TransactionKind::from($validated['transaction_kind']) : null,
                 isset($validated['currency']) ? Currency::from($validated['currency']) : null,
+                sourceId: $request->integer('source_transaction_id') ?: null,
+                categoryId: $request->integer('category_id') ?: null,
             ));
         } catch (InvalidArgumentException $exception) {
             throw ValidationException::withMessages(['merchant' => $exception->getMessage()]);
@@ -122,6 +127,8 @@ class MerchantRuleController extends Controller
                 $rule->transaction_kind,
                 $rule->currency,
                 $rule->id,
+                $request->integer('source_transaction_id') ?: null,
+                $rule->category_id,
             ),
         ]);
     }
@@ -131,7 +138,7 @@ class MerchantRuleController extends Controller
         $updatedCount = DB::transaction(function () use ($request, $merchantRule): int {
             $rule = $this->ownedEnabledRule($request, $merchantRule);
 
-            return $this->matchingMerchantTransactions->apply($request->user(), $rule);
+            return $this->matchingMerchantTransactions->apply($request->user(), $rule, $request->integer('source_transaction_id') ?: null);
         });
 
         Inertia::flash('toast', [

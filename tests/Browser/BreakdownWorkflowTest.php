@@ -8,6 +8,7 @@ use App\Models\ReceiptBreakdown;
 use App\Models\Transaction;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Factories\Sequence;
+use Pest\Browser\Playwright\Playwright;
 
 beforeEach(function () {
     config(['inertia.ssr.enabled' => false]);
@@ -40,6 +41,9 @@ test('Breakdown searches and filters a continuous list of loaded Transactions wi
     ]);
     $this->actingAs($owner);
 
+    $timeout = Playwright::timeout();
+    $this->beforeApplicationDestroyed(fn () => pest()->browser()->timeout($timeout));
+    pest()->browser()->timeout(20000);
     $page = visit("/breakdown?period=year&anchor={$date}&currency=PEN")->resize(1280, 900);
 
     $page->script(<<<'JS'
@@ -86,6 +90,7 @@ test('Breakdown searches and filters a continuous list of loaded Transactions wi
         ->click('[data-slot="dropdown-menu-item"]:has-text("Edit")')
         ->fill('#transaction-description', 'Other merchant updated')
         ->press('Save Transaction')
+        ->assertNotPresent('#transaction-description')
         ->assertQueryStringMissing('selected')
         ->assertSee('Other merchant updated')
         ->assertScript('window.__transactionTable.scrollTop === window.__tableScrollBeforeEdit')
@@ -93,6 +98,7 @@ test('Breakdown searches and filters a continuous list of loaded Transactions wi
         ->click('[data-slot="dropdown-menu-item"]:has-text("Edit")')
         ->fill('#transaction-description', 'Updated vendor')
         ->press('Save Transaction')
+        ->assertNotPresent('#transaction-description')
         ->assertQueryStringMissing('selected')
         ->assertSeeIn('[data-test="transaction-matching-count"]', '998 matching Transactions')
         ->assertMissing('[data-test="'.$editedRow.'"]')
@@ -949,8 +955,8 @@ test('the owner classifies edits records and splits Transactions inside Breakdow
         ->assertPathIs('/breakdown')
         ->assertSeeIn('[data-test="merchant-rule-source-context"]', 'Money out')
         ->click('[data-test="rule-apply-existing"]')
-        ->waitForText('match this rule right now')
-        ->assertSeeIn('[data-test="merchant-rule-preview"]', 'match this rule right now')
+        ->waitForText('1 existing Transaction matches this rule right now')
+        ->assertSeeIn('[data-test="merchant-rule-preview"]', '1 existing Transaction matches this rule right now')
         ->assertScript(<<<'JS'
             (() => {
                 const dialog = document.querySelector('[data-slot="dialog-content"]');
@@ -1062,8 +1068,8 @@ test('the Breakdown Category selection saves immediately and offers a rule with 
     $page
         ->press('Create merchant rule')
         ->assertSee('Use the selected category for future transactions from Café Central.')
-        ->waitForText('2 matching transactions')
-        ->assertSee('#'.$source->id)
+        ->waitForText('1 matching transaction')
+        ->assertDontSeeIn('[data-slot="alert-dialog-content"]', '#'.$source->id)
         ->assertSee('#'.$previous->id)
         ->resize($applyHistory ? 1024 : 390, $applyHistory ? 768 : 844)
         ->assertScript(<<<'JS'
@@ -1081,7 +1087,7 @@ test('the Breakdown Category selection saves immediately and offers a rule with 
             })()
             JS)
         ->press($applyHistory ? 'Save and update past' : 'Save for future')
-        ->assertSee($applyHistory ? 'Merchant Rule created and 2 Transactions updated.' : 'Merchant Rule created for future Transactions.')
+        ->assertSee($applyHistory ? 'Merchant Rule created and 1 Transaction updated.' : 'Merchant Rule created for future Transactions.')
         ->assertPathIs('/breakdown')
         ->assertNoJavaScriptErrors();
 

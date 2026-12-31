@@ -16,6 +16,7 @@ export type FlashToast = {
         | {
               type: 'apply_existing_merchant_rule';
               rule_id: number;
+              source_transaction_id: number;
           }
         | {
               type: 'create_merchant_rule';

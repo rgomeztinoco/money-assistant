@@ -284,12 +284,10 @@ test('a Transaction opens a Merchant Rule dialog with known values prefilled', f
         ->click('@action-rule-category-trigger')
         ->click('@action-rule-category-option-'.$category->id)
         ->click('[data-test="rule-apply-existing"]')
-        ->waitForText('matches this rule right now')
-        ->assertSeeIn('[data-test="merchant-rule-preview"]', '1 existing Transaction matches this rule right now')
-        ->assertSeeIn('[data-test="merchant-rule-preview"]', '#'.$transaction->id)
+        ->waitForText('0 existing Transactions match this rule right now')
         ->press('Create Merchant Rule')
         ->assertPathIs('/transactions')
-        ->assertSee('Merchant Rule created and 1 Transaction updated.')
+        ->assertSee('Merchant Rule created.')
         ->assertNotPresent('[data-sonner-toast] [data-description]')
         ->assertNoJavaScriptErrors()
         ->assertNoConsoleLogs();
@@ -298,7 +296,7 @@ test('a Transaction opens a Merchant Rule dialog with known values prefilled', f
         ->merchant_key->toBe('café central')
         ->category_id->toBe($category->id);
 
-    expect($transaction->refresh()->category_id)->toBe($category->id);
+    expect($transaction->refresh()->category_id)->toBeNull();
 });
 
 test('Breakdown names each source Transaction and keeps stacked Merchant Rule actions separate', function () {
@@ -331,9 +329,9 @@ test('Breakdown names each source Transaction and keeps stacked Merchant Rule ac
         ->assertSeeIn($marketToast, 'Classification updated.')
         ->hover($marketToast)
         ->click($cafeToast.' button:has-text("Create merchant rule")')
-        ->assertSee('Use the selected category for future transactions from City Café.')
-        ->press('Save for future')
-        ->assertSeeIn($cafeToast.'[data-type="success"]:has-text("created for future")', 'Apply to previous')
+        ->assertSee('Merchant Rule created.')
+        ->assertDontSee('Apply to previous')
+        ->assertNotPresent('[data-slot="alert-dialog-content"]')
         ->click('@breakdown-transaction-'.$market->id)
         ->click('[role="menuitem"]:has-text("Create Merchant Rule")')
         ->fill('#action-rule-merchant', 'North Market')

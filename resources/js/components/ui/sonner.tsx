@@ -1,5 +1,5 @@
 import { Toaster as Sonner, type ToasterProps } from 'sonner';
-import { useState } from 'react';
+import { useState,useCallback } from 'react';
 import { MerchantRuleHistoryDialog } from '@/components/merchant-rule-history-dialog';
 import { useAppearance } from '@/hooks/use-appearance';
 import { useFlashToast } from '@/hooks/use-flash-toast';
@@ -10,6 +10,7 @@ function Toaster({ ...props }: ToasterProps) {
     const [action, setAction] = useState<FlashToast['action']>();
 
     useFlashToast(setAction);
+    const closeAction=useCallback(()=>setAction(undefined),[]);
 
     return (
         <>
@@ -33,6 +34,7 @@ function Toaster({ ...props }: ToasterProps) {
                             ? `draft-${action.draft.source_transaction_id}-${action.draft.category_id}`
                             : `rule-${action.rule_id}`
                     }
+                    sourceId={action.type==='apply_existing_merchant_rule'?action.source_transaction_id:action.draft.source_transaction_id}
                     ruleId={
                         action.type === 'apply_existing_merchant_rule'
                             ? action.rule_id
@@ -43,7 +45,7 @@ function Toaster({ ...props }: ToasterProps) {
                             ? action.draft
                             : undefined
                     }
-                    onClose={() => setAction(undefined)}
+                    onClose={closeAction}
                 />
             )}
         </>

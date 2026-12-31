@@ -18,14 +18,14 @@ final class MatchingMerchantTransactions
     /**
      * @return array{count: int, transactions: list<array{id: int, occurred_on: string, description: string, amount_minor: string, currency: string, category: string|null}>}
      */
-    public function preview(User $owner, string $merchant, ?TransactionKind $kind, ?Currency $currency, ?int $excludeRuleId = null): array
+    public function preview(User $owner, string $merchant, ?TransactionKind $kind, ?Currency $currency, ?int $excludeRuleId = null, ?int $sourceId = null, ?int $categoryId = null): array
     {
         $count = 0;
         $transactions = [];
 
         $merchantKey = $this->merchantNormalizer->normalize($merchant);
 
-        foreach ($this->candidates($owner, $kind, $currency, $excludeRuleId)->lazyById(200) as $transaction) {
+        foreach ($this->candidates($owner, $kind, $currency, $excludeRuleId, $sourceId, $categoryId)->lazyById(200) as $transaction) {
             if (! $this->matches($transaction, $merchantKey)) {
                 continue;
             }
@@ -47,12 +47,12 @@ final class MatchingMerchantTransactions
         return ['count' => $count, 'transactions' => $transactions];
     }
 
-    public function apply(User $owner, MerchantRule $rule): int
+    public function apply(User $owner, MerchantRule $rule, ?int $sourceId = null): int
     {
         $count = 0;
         $merchantKey = $rule->merchant_key;
 
-        $this->candidates($owner, $rule->transaction_kind, $rule->currency, $rule->id)
+        $this->candidates($owner, $rule->transaction_kind, $rule->currency, $rule->id, $sourceId, $rule->category_id)
             ->chunkById(200, function ($transactions) use ($rule, $merchantKey, &$count): void {
                 foreach ($transactions as $transaction) {
                     if (! $this->matches($transaction, $merchantKey)) {
@@ -71,11 +71,14 @@ final class MatchingMerchantTransactions
     }
 
     /** @return Builder<Transaction> */
-    private function candidates(User $owner, ?TransactionKind $kind, ?Currency $currency, ?int $excludeRuleId = null): Builder
+    private function candidates(User $owner, ?TransactionKind $kind, ?Currency $currency, ?int $excludeRuleId = null, ?int $sourceId = null, ?int $categoryId = null): Builder
     {
         return Transaction::query()
             ->whereBelongsTo($owner, 'owner')
             ->whereNull('voided_at')
+            ->when($sourceId, fn (Builder $query) => $query->whereKeyNot($sourceId))
+            ->when($categoryId, fn (Builder $query) => $query->where(fn (Builder $scope) => $scope
+                ->whereNull('category_id')->orWhere('category_id', '!=', $categoryId)))
             ->whereIn('kind', [TransactionKind::Spending, TransactionKind::Refund])
             ->when($kind !== null, fn (Builder $query) => $query->where('kind', $kind))
             ->when($currency !== null, fn (Builder $query) => $query->where('currency', $currency))

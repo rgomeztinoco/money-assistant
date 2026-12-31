@@ -438,3 +438,18 @@ test('a fully refunded category still has activity and a selectable daily report
         ->where('unbudgeted.0.daily.0.actual_minor', '4500')
         ->where('unbudgeted.0.daily.2.actual_minor', '0'));
 });
+
+test('activity in limited children is covered even after overspending and parent totals stay intact', function () {
+    $this->travelTo(CarbonImmutable::parse('2026-04-18 18:00:00 UTC'));
+    $owner = User::factory()->create();
+    $food = Category::factory()->for($owner, 'owner')->create(['name' => 'Food']);
+    $dining = Category::factory()->for($owner, 'owner')->for($food, 'parent')->create(['name' => 'Dining']);
+    Budget::factory()->for($owner, 'owner')->create(['category_id' => $dining->id, 'month' => '2026-04', 'currency' => 'PEN', 'limit_minor' => 6000]);
+    $spending = Transaction::factory()->for($owner, 'owner')->pen()->spending()->state(['occurred_on' => '2026-04-10']);
+    $spending->for($dining)->create(['amount_minor' => 8000]);
+    $this->actingAs($owner)->get('/budgets')->assertInertia(fn (Assert $page) => $page
+        ->where('unbudgeted.0.actual_minor', '8000')->where('unbudgeted.0.uncovered_minor', null));
+    $spending->for($food)->create(['amount_minor' => 2000]);
+    $this->get('/budgets')->assertInertia(fn (Assert $page) => $page
+        ->where('unbudgeted.0.actual_minor', '10000')->where('unbudgeted.0.uncovered_minor', '2000'));
+});
