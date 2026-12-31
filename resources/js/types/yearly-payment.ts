@@ -2,6 +2,10 @@ import type { Currency } from '@/types';
 
 export type YearlyPayment = {
     id: number;
+    frequency: 'weekly' | 'monthly' | 'yearly';
+    category_id: number | null;
+    merchant: string | null;
+    first_due_on: string | null;
     name: string;
     amount_minor: string;
     currency: Currency;
@@ -19,7 +23,10 @@ export type YearlyPaymentTarget = {
 };
 
 export type YearlyPaymentPlan = {
-    commitments: YearlyPayment[];
+    upcoming_commitments: Pick<
+        YearlyPayment,
+        'id' | 'name' | 'next_due_on' | 'target_minor' | 'currency'
+    >[];
     native_targets: YearlyPaymentTarget[];
     combined_estimate: {
         status: 'available' | 'unavailable';
@@ -33,7 +40,7 @@ export type YearlyPaymentPlan = {
         direction: string;
         source: string;
     };
-    upcoming_commitments: YearlyPayment[];
+
     calculation_date: string;
     timezone: string;
     assumptions: {
@@ -43,4 +50,22 @@ export type YearlyPaymentPlan = {
         due_dates: string;
         planning_only: string;
     };
+};
+
+export type Occurrence = {
+    plan_id: number;
+    name: string;
+    currency: Currency;
+    amount_minor: string;
+    scheduled_on: string;
+    due_on: string;
+    status: 'paid' | 'overdue' | 'planned';
+    paid_on: string | null;
+    paid_minor: string | null;
+    candidates: {
+        id: number;
+        date: string;
+        description: string;
+        amount_minor: string;
+    }[];
 };

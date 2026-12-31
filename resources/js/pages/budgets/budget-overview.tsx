@@ -91,8 +91,9 @@ export function BudgetOverview({
     const spent = BigInt(amounts.actual_minor);
     const limit =
         amounts.limit_minor === null ? null : BigInt(amounts.limit_minor);
-    const remaining = BigInt(amounts.remaining_minor ?? 0);
+    const remaining = BigInt(amounts.available_minor ?? 0);
     const over = remaining < 0n;
+    const paid = BigInt(amounts.recurring_paid_minor);
     const forecast = elapsed > 0 && daysLeft > 0;
     const data = amounts.daily.map((day, index) => ({
         date: day.date,
@@ -100,7 +101,16 @@ export function BudgetOverview({
         pace: day.pace_minor,
         forecast:
             forecast && day.date >= today
-                ? roundedRatio(spent * BigInt(index + 1), BigInt(elapsed))
+                ? String(
+                      BigInt(
+                          roundedRatio(
+                              (spent - paid) * BigInt(index + 1),
+                              BigInt(elapsed),
+                          ),
+                      ) +
+                          paid +
+                          (day.date === today ? 0n : BigInt(day.planned_minor)),
+                  )
                 : null,
     }));
     const forecastEnd = data.at(-1)?.forecast;
@@ -142,6 +152,31 @@ export function BudgetOverview({
                         ? `${formatMinorUnits(amounts.actual_minor, currency)} spent`
                         : `${formatMinorUnits(String(over ? -remaining : remaining), currency)} ${over ? 'over limit' : 'left'}`}
                 </p>
+                {BigInt(amounts.planned_minor) > 0n && (
+                    <p className="type-meta text-muted-foreground">
+                        {formatMinorUnits(amounts.planned_minor, currency)}{' '}
+                        reserved for bills
+                        {BigInt(amounts.overdue_minor) > 0n && (
+                            <>
+                                {' '}
+                                ·{' '}
+                                {formatMinorUnits(
+                                    amounts.overdue_minor,
+                                    currency,
+                                )}{' '}
+                                overdue ·{' '}
+                                {formatMinorUnits(
+                                    String(
+                                        BigInt(amounts.planned_minor) -
+                                            BigInt(amounts.overdue_minor),
+                                    ),
+                                    currency,
+                                )}{' '}
+                                upcoming
+                            </>
+                        )}
+                    </p>
+                )}
                 <div className="grid gap-1.5">
                     {limit !== null && limit > 0n && (
                         <BudgetProgress

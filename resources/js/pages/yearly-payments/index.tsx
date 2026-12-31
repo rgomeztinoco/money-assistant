@@ -17,6 +17,7 @@ import {
 } from 'recharts';
 import { update as saveRate } from '@/actions/App/Http/Controllers/PlanningExchangeRateController';
 import { update as changeState } from '@/actions/App/Http/Controllers/YearlyPaymentStateController';
+import type { CategoryPickerOption } from '@/components/category-picker';
 import InputError from '@/components/input-error';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -71,7 +72,9 @@ import { formatContextualDate } from '@/lib/date-presentation';
 import { formatMinorUnits } from '@/lib/format-minor-units';
 import { index } from '@/routes/yearly_payments';
 import type { Currency } from '@/types';
+import type { Occurrence } from '@/types/yearly-payment';
 import type { YearlyPayment, YearlyPaymentPlan } from '@/types/yearly-payment';
+import { Bills } from './bills';
 
 function PaymentList({
     payments,
@@ -96,8 +99,8 @@ function PaymentList({
                     </EmptyTitle>
                     {active && (
                         <EmptyDescription>
-                            Mark a Spending Transaction as a yearly payment, or
-                            add one here.
+                            Mark a spending transaction as recurring, or add one
+                            here.
                         </EmptyDescription>
                     )}
                 </EmptyHeader>
@@ -116,7 +119,7 @@ function PaymentList({
                         <TableHead>Commitment</TableHead>
                         <TableHead className="w-20">Due</TableHead>
                         <TableHead className="w-44 text-right">
-                            Yearly target
+                            Amount
                         </TableHead>
                         <TableHead className="w-12">
                             <span className="sr-only">Actions</span>
@@ -136,12 +139,36 @@ function PaymentList({
                                 >
                                     {payment.name}
                                 </button>
+                                <p className="type-meta text-muted-foreground capitalize">
+                                    {payment.frequency}
+                                </p>
+                                {(!payment.category_id ||
+                                    !(
+                                        payment.first_due_on ||
+                                        payment.due_month_day
+                                    )) && (
+                                    <p className="type-meta whitespace-normal text-muted-foreground">
+                                        Add{' '}
+                                        {[
+                                            !payment.category_id
+                                                ? 'category'
+                                                : null,
+                                            !(
+                                                payment.first_due_on ||
+                                                payment.due_month_day
+                                            )
+                                                ? 'date'
+                                                : null,
+                                        ]
+                                            .filter(Boolean)
+                                            .join(' and ')}{' '}
+                                        to budget
+                                    </p>
+                                )}
                             </TableCell>
                             <TableCell className="text-muted-foreground">
-                                {payment.due_month_day
-                                    ? formatContextualDate(
-                                          `2000-${payment.due_month_day}`,
-                                      )
+                                {payment.next_due_on
+                                    ? formatContextualDate(payment.next_due_on)
                                     : '—'}
                             </TableCell>
                             <TableCell
@@ -399,7 +426,7 @@ function AnnualCosts({ payments }: { payments: YearlyPayment[] }) {
                     </>
                 ) : (
                     <p className="py-6 type-meta text-muted-foreground">
-                        No active commitments in {currency}.
+                        No yearly expenses in {currency}.
                     </p>
                 )}
             </CardContent>
@@ -407,7 +434,17 @@ function AnnualCosts({ payments }: { payments: YearlyPayment[] }) {
     );
 }
 
-export default function YearlyPayments({ plan }: { plan: YearlyPaymentPlan }) {
+export default function YearlyPayments({
+    plan,
+    recurring_plans,
+    category_options,
+    occurrences,
+}: {
+    plan: YearlyPaymentPlan;
+    recurring_plans: YearlyPayment[];
+    category_options: CategoryPickerOption[];
+    occurrences: Occurrence[];
+}) {
     const [open, setOpen] = useState(false);
     const [rateOpen, setRateOpen] = useState(false);
     const [editing, setEditing] = useState<YearlyPayment | null>(null);
@@ -418,8 +455,8 @@ export default function YearlyPayments({ plan }: { plan: YearlyPaymentPlan }) {
             target.currency === 'USD' &&
             BigInt(target.annual_target_minor) > 0n,
     );
-    const active = plan.commitments.filter((payment) => payment.is_active);
-    const paused = plan.commitments.filter((payment) => !payment.is_active);
+    const active = recurring_plans.filter((payment) => payment.is_active);
+    const paused = recurring_plans.filter((payment) => !payment.is_active);
     const edit = (payment: YearlyPayment) => {
         setEditing(payment);
         setOpen(true);
@@ -427,10 +464,10 @@ export default function YearlyPayments({ plan }: { plan: YearlyPaymentPlan }) {
 
     return (
         <>
-            <Head title="Yearly payments" />
+            <Head title="Recurring expenses" />
             <main className="flex min-h-0 flex-1 flex-col gap-5 p-4 md:p-6">
                 <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
-                    <h1 className="type-page-title">Yearly payments</h1>
+                    <h1 className="type-page-title">Recurring expenses</h1>
                     <Button
                         onClick={() => {
                             setEditing(null);
@@ -438,7 +475,7 @@ export default function YearlyPayments({ plan }: { plan: YearlyPaymentPlan }) {
                         }}
                     >
                         <Plus data-icon="inline-start" />
-                        Add yearly payment
+                        Add recurring expense
                     </Button>
                 </div>
                 <div className="grid min-h-0 flex-1 gap-4 xl:grid-cols-[minmax(0,1fr)_22rem] xl:grid-rows-[auto_minmax(0,1fr)]">
@@ -448,7 +485,7 @@ export default function YearlyPayments({ plan }: { plan: YearlyPaymentPlan }) {
                                 <div>
                                     <CardTitle>Full-year target</CardTitle>
                                     <CardDescription>
-                                        Active commitments, including cushions.
+                                        Yearly expenses, including cushions.
                                     </CardDescription>
                                 </div>
                                 <Button
@@ -564,7 +601,11 @@ export default function YearlyPayments({ plan }: { plan: YearlyPaymentPlan }) {
                                 )}
                             </CardContent>
                         </Card>
-                        <AnnualCosts payments={active} />
+                        <AnnualCosts
+                            payments={active.filter(
+                                (p) => p.frequency === 'yearly',
+                            )}
+                        />
                     </aside>
                     <Card className="order-2 min-h-0 min-w-0 gap-3 xl:order-none xl:col-start-1 xl:row-span-2 xl:row-start-1">
                         <CardHeader>
@@ -576,6 +617,16 @@ export default function YearlyPayments({ plan }: { plan: YearlyPaymentPlan }) {
                                 className="flex min-h-0 flex-1 flex-col gap-3"
                             >
                                 <TabsList className="shrink-0">
+                                    <TabsTrigger value="bills">
+                                        Bills{' '}
+                                        <Badge variant="secondary">
+                                            {
+                                                occurrences.filter(
+                                                    (b) => b.status !== 'paid',
+                                                ).length
+                                            }
+                                        </Badge>
+                                    </TabsTrigger>
                                     <TabsTrigger value="active">
                                         Active{' '}
                                         <Badge variant="secondary">
@@ -589,6 +640,12 @@ export default function YearlyPayments({ plan }: { plan: YearlyPaymentPlan }) {
                                         </Badge>
                                     </TabsTrigger>
                                 </TabsList>
+                                <TabsContent
+                                    value="bills"
+                                    className="min-h-0 overflow-auto"
+                                >
+                                    <Bills bills={occurrences} />
+                                </TabsContent>
                                 <TabsContent
                                     value="active"
                                     className="flex min-h-0 flex-col"
@@ -675,16 +732,18 @@ export default function YearlyPayments({ plan }: { plan: YearlyPaymentPlan }) {
                     <DialogHeader>
                         <DialogTitle>
                             {editing
-                                ? 'Edit yearly payment'
-                                : 'Add yearly payment'}
+                                ? 'Edit recurring expense'
+                                : 'Add recurring expense'}
                         </DialogTitle>
                         <DialogDescription>
-                            Annual cost and optional recurring due date.
+                            Planned bills reserve budget. Only recorded charges
+                            count as spending.
                         </DialogDescription>
                     </DialogHeader>
                     <PaymentEditor
                         key={editing?.id ?? 'new'}
                         payment={editing}
+                        categories={category_options}
                         onSaved={() => setOpen(false)}
                     />
                 </DialogContent>
@@ -694,6 +753,6 @@ export default function YearlyPayments({ plan }: { plan: YearlyPaymentPlan }) {
 }
 
 YearlyPayments.layout = {
-    breadcrumbs: [{ title: 'Yearly payments', href: index() }],
+    breadcrumbs: [{ title: 'Recurring expenses', href: index() }],
     viewportConstrained: true,
 };

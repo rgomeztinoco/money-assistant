@@ -3,6 +3,7 @@
 namespace App\Actions\Budgets;
 
 use App\Actions\Categorization\ReadCategoryTaxonomy;
+use App\Actions\RecurringExpenses\ReadOccurrences;
 use App\Actions\Reporting\EquivalentPeriods;
 use App\Actions\Reporting\NetSpendingAllocation;
 use App\Actions\Reporting\ReportingPeriod;
@@ -20,10 +21,10 @@ final class ReadBudgets
 {
     public function __construct(
         private NetSpendingAllocation $netSpendingAllocation,
-        private ReadCategoryTaxonomy $taxonomy,
+        private ReadCategoryTaxonomy $taxonomy, private ReadOccurrences $occurrences,
     ) {}
 
-    public function handle(User $owner, Currency $currency, ReportingPeriod $period): array
+    public function handle(User $owner, Currency $currency, ReportingPeriod $period, ?array $bills = null): array
     {
         $today = CarbonImmutable::parse(now(config('app.reporting_timezone'))->toDateString(), config('app.timezone'));
         $periods = EquivalentPeriods::forPeriod($period, 12);
@@ -78,13 +79,46 @@ final class ReadBudgets
 
         $activeOptions = $this->taxonomy->activeOptions($owner);
         $uncovered = [];
-        foreach ($this->spending($owner, $currency, $start, $period->dateTo->min($today), $categories) as [$day, $id, $amount]) {
+        $bills ??= $this->occurrences->handle($owner, $period->dateTo);
+        $matched = [];
+        foreach ($bills as $bill) {
+            if ($bill['currency'] !== $currency->value) {
+                continue;
+            }
+            if ($bill['transaction_id']) {
+                $matched[$bill['transaction_id']] = $bill['category_id'];
+
+                continue;
+            }
+            $id = $bill['category_id'];
+            $day = CarbonImmutable::parse($bill['due_on']);
+            $overdue = $day < $today && $today->between($period->dateFrom, $period->dateTo);
+            if ($overdue && $day < $period->dateFrom) {
+                $day = $today;
+            }
+            if (! $categories->has($id) || ! $day->between($period->dateFrom, $period->dateTo)) {
+                continue;
+            }
+            $date = $day->toDateString();
+            $month = $day->format('Y-m');
+            $amount = ExactInteger::from($bill['amount_minor']);
+            $parentId = $categories[$id]->parent_id;
+            $series[$id]->reserve($date, $amount, $overdue);
+            if ($parentId !== null) {
+                $series[$parentId]->reserve($date, $amount, $overdue);
+            }
+            if (isset($categorySchedules[$id][$month]) || isset($categorySchedules[$parentId][$month])) {
+                $summary->reserve($date, $amount, $overdue);
+            }
+        }
+        foreach ($this->spending($owner, $currency, $start, $period->dateTo->min($today), $categories, $matched) as [$day, $id, $amount, $transactionId, $linked]) {
+            $recurring = $linked || array_key_exists($transactionId, $matched);
             $date = $day->toDateString();
             $month = $day->format('Y-m');
             $parentId = $categories[$id]->parent_id;
-            $series[$id]->spend($date, $amount);
+            $series[$id]->spend($date, $amount, $recurring);
             if ($parentId !== null) {
-                $series[$parentId]->spend($date, $amount);
+                $series[$parentId]->spend($date, $amount, $recurring);
             }
             if ($day < $period->dateFrom) {
                 continue;
@@ -97,7 +131,7 @@ final class ReadBudgets
                 }
             }
             if ($limited || isset($categorySchedules[$parentId][$month]) || ($categorySchedules === [] && $categories[$parentId ?? $id]->archived_at === null)) {
-                $summary->spend($date, $amount);
+                $summary->spend($date, $amount, $recurring);
             }
         }
 
@@ -168,7 +202,7 @@ final class ReadBudgets
         Currency $currency,
         CarbonImmutable $from,
         CarbonImmutable $to,
-        Collection $categories,
+        Collection $categories, array $matched,
     ): \Generator {
         $transactions = Transaction::query()
             ->whereBelongsTo($owner, 'owner')
@@ -181,13 +215,16 @@ final class ReadBudgets
                 'receiptBreakdown:id,transaction_id',
                 'receiptBreakdown.lineItems:id,receipt_breakdown_id,category_id,line_total_minor',
             ])
-            ->select(['id', 'occurred_on', 'amount_minor', 'direction', 'kind', 'category_id'])
+            ->select(['id', 'occurred_on', 'amount_minor', 'direction', 'kind', 'category_id', 'yearly_payment_id'])
             ->lazyById();
 
         foreach ($transactions as $transaction) {
             foreach ($this->netSpendingAllocation->byCategory($transaction, $categories, rollUp: false) as $categoryId => $amount) {
+                if ($categoryId === 'uncategorized') {
+                    $categoryId = $matched[$transaction->id] ?? null;
+                }
                 if (is_int($categoryId) && $categories->has($categoryId)) {
-                    yield [$transaction->occurred_on, $categoryId, $amount];
+                    yield [$transaction->occurred_on, $categoryId, $amount, $transaction->id, $transaction->yearly_payment_id !== null];
                 }
             }
         }

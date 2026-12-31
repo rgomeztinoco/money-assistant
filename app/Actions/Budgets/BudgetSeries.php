@@ -13,13 +13,30 @@ final class BudgetSeries
 
     private array $spending = [];
 
+    private array $planned = [];
+
+    private ?ExactInteger $overdue = null;
+
+    private array $recurringPaid = [];
+
+    public function reserve(string $date, ExactInteger $amount, bool $overdue): void
+    {
+        if ($overdue) {
+            $this->overdue = ($this->overdue ?? ExactInteger::from(0))->add($amount);
+        }
+        $this->planned[$date] = ($this->planned[$date] ?? ExactInteger::from(0))->add($amount);
+    }
+
     public function plan(string $month, int $amount): void
     {
         $this->limits[$month][] = ExactInteger::from($amount);
     }
 
-    public function spend(string $date, ExactInteger $amount): void
+    public function spend(string $date, ExactInteger $amount, bool $recurring): void
     {
+        if ($recurring) {
+            $this->recurringPaid[$date] = ($this->recurringPaid[$date] ?? ExactInteger::from(0))->add($amount);
+        }
         $this->spending[$date] = ($this->spending[$date] ?? ExactInteger::from(0))->add($amount);
     }
 
@@ -88,23 +105,25 @@ final class BudgetSeries
     public function report(ReportingPeriod $period, CarbonImmutable $today): array
     {
         $limit = $this->limit($period->dateFrom, $period->dateTo);
-        if ($limit === null && $this->spent($period->dateFrom, $period->dateTo) === null) {
-            return ['limit_minor' => null, 'actual_minor' => '0', 'remaining_minor' => null, 'daily' => []];
+        if (! $this->planned && $limit === null && $this->spent($period->dateFrom, $period->dateTo) === null) {
+            return ['overdue_minor' => '0', 'planned_minor' => '0', 'available_minor' => null, 'recurring_paid_minor' => '0', 'limit_minor' => null, 'actual_minor' => '0', 'remaining_minor' => null, 'daily' => []];
         }
 
-        $spent = $pace = $zero = ExactInteger::from(0);
+        $planned = $paid = $spent = $pace = $zero = ExactInteger::from(0);
         $daily = [];
         for ($from = $period->dateFrom; $from <= $period->dateTo; $from = $from->startOfMonth()->addMonth()) {
             $base = $pace;
             $to = $from->endOfMonth()->min($period->dateTo);
             for ($day = $from; $day <= $to; $day = $day->addDay()) {
                 $date = $day->toDateString();
+                $planned = $planned->add($this->planned[$date] ?? $zero);
+                $paid = $paid->add($this->recurringPaid[$date] ?? $zero);
                 $spent = $spent->add($this->spending[$date] ?? $zero);
                 $pace = $base->add($this->allowance($from, $day));
                 $daily[] = [
                     'date' => $date,
                     'actual_minor' => $day > $today ? null : $spent->value(),
-                    'pace_minor' => $pace->value(),
+                    'planned_minor' => $planned->value(), 'pace_minor' => $pace->value(),
                 ];
             }
         }
@@ -112,6 +131,10 @@ final class BudgetSeries
         return [
             'limit_minor' => $limit?->value(),
             'actual_minor' => $spent->value(),
+            'available_minor' => $limit?->subtract($spent)->subtract($planned)->value(),
+            'recurring_paid_minor' => $paid->value(),
+            'overdue_minor' => $this->overdue?->value() ?? '0',
+            'planned_minor' => $planned->value(),
             'remaining_minor' => $limit?->subtract($spent)->value(),
             'daily' => $daily,
         ];

@@ -239,8 +239,8 @@ export function TransactionTable<T extends TransactionTableRow>({
                                                                     );
                                                                 }}
                                                             >
-                                                                Mark as yearly
-                                                                payment
+                                                                Mark as
+                                                                recurring
                                                             </DropdownMenuItem>
                                                         )}
                                                     {!transaction.voided_at &&

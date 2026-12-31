@@ -4,6 +4,7 @@ import {
     show,
     store,
 } from '@/actions/App/Http/Controllers/TransactionYearlyPaymentController';
+import type { CategoryPickerOption } from '@/components/category-picker';
 import InputError from '@/components/input-error';
 import type { EditorTransaction } from '@/components/transaction-editor';
 import { Button } from '@/components/ui/button';
@@ -22,6 +23,8 @@ import { PaymentEditor } from '@/components/yearly-payment-editor';
 import type { YearlyPayment } from '@/types/yearly-payment';
 
 type PaymentOptions = {
+    category_options: CategoryPickerOption[];
+    category_id: number | null;
     commitments: YearlyPayment[];
     yearly_payment_id: number | null;
 };
@@ -75,8 +78,8 @@ export function TransactionYearlyPaymentDialog({
                 <DialogHeader>
                     <DialogTitle>
                         {linked
-                            ? 'Edit yearly payment'
-                            : 'Mark as yearly payment'}
+                            ? 'Edit recurring expense'
+                            : 'Mark as recurring'}
                     </DialogTitle>
                     <DialogDescription>
                         {linked ? linked.name : transaction.description}
@@ -84,7 +87,7 @@ export function TransactionYearlyPaymentDialog({
                 </DialogHeader>
                 {failed ? (
                     <div className="flex flex-col gap-3">
-                        <p role="alert">Could not load yearly payments.</p>
+                        <p role="alert">Could not load recurring expenses.</p>
                         <Button
                             variant="outline"
                             onClick={() => setAttempt(attempt + 1)}
@@ -95,15 +98,19 @@ export function TransactionYearlyPaymentDialog({
                 ) : !options ? (
                     <div role="status" className="flex items-center gap-2">
                         <Spinner />
-                        Loading yearly payments
+                        Loading recurring expenses
                     </div>
                 ) : linked ? (
-                    <PaymentEditor payment={linked} onSaved={onClose} />
+                    <PaymentEditor
+                        categories={options.category_options}
+                        payment={linked}
+                        onSaved={onClose}
+                    />
                 ) : (
                     <>
                         <Field>
                             <FieldLabel htmlFor="yearly-payment-choice">
-                                Yearly payment
+                                Recurring expense
                             </FieldLabel>
                             <NativeSelect
                                 id="yearly-payment-choice"
@@ -114,7 +121,7 @@ export function TransactionYearlyPaymentDialog({
                                 options={[
                                     {
                                         value: 'new',
-                                        label: 'Create yearly payment',
+                                        label: 'Create recurring expense',
                                     },
                                     ...options.commitments.map((payment) => ({
                                         value: String(payment.id),
@@ -126,6 +133,8 @@ export function TransactionYearlyPaymentDialog({
                         {selected === 'new' ? (
                             <PaymentEditor
                                 payment={null}
+                                categories={options.category_options}
+                                sourceCategory={options.category_id}
                                 transaction={transaction}
                                 onSaved={onClose}
                             />

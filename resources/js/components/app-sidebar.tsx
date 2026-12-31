@@ -89,7 +89,7 @@ export function AppSidebar() {
     const manageNavItems: NavItem[] = [
         { title: 'Debts', href: debtsIndex(), icon: HandCoins },
         {
-            title: 'Yearly payments',
+            title: 'Recurring expenses',
             href: yearlyPaymentsIndex(),
             icon: CalendarDays,
         },

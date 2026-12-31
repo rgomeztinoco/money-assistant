@@ -90,10 +90,16 @@ function BudgetRow({
             <TableCell
                 className={cn(
                     'text-right font-medium wrap-anywhere whitespace-normal tabular-nums',
-                    BigInt(budget.remaining_minor) < 0n && 'text-destructive',
+                    BigInt(budget.available_minor) < 0n && 'text-destructive',
                 )}
             >
-                {formatMinorUnits(budget.remaining_minor, currency)}
+                {formatMinorUnits(budget.available_minor, currency)}
+                {BigInt(budget.planned_minor) > 0n && (
+                    <p className="type-meta text-muted-foreground">
+                        {formatMinorUnits(budget.planned_minor, currency)}{' '}
+                        reserved
+                    </p>
+                )}
             </TableCell>
             <TableCell className="text-right">
                 <DropdownMenu>

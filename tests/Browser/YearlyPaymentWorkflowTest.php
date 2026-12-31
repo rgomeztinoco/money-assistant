@@ -7,21 +7,21 @@ use App\Models\YearlyPaymentSetting;
 use Carbon\CarbonImmutable;
 use Database\Seeders\YearlyPaymentSeeder;
 
-test('yearly payment forms add edit pause resume and update the planning assumption', function () {
+test('recurring expense forms add edit pause resume and update the planning assumption', function () {
     $this->travelTo(CarbonImmutable::parse('2026-10-08 12:00:00', 'America/Lima'));
     $owner = User::factory()->create();
     $this->actingAs($owner);
 
     $page = visit('/yearly-payments');
     $page->assertSee('No active commitments')
-        ->click('Add yearly payment')
+        ->click('Add recurring expense')->select('#payment-frequency', 'yearly')
         ->fill('#payment-name', 'Insurance')
         ->fill('#payment-amount', '2400.00')
         ->fill('#payment-cushion', '120.00')
         ->select('#payment-due-month', '10')
         ->select('#payment-due-day', '08')
         ->press('Add payment')
-        ->assertSee('Yearly payment added.')
+        ->assertSee('Recurring expense added.')
         ->assertNotPresent('[role="dialog"]')
         ->assertSee('Insurance')
         ->click('[aria-label="Actions for Insurance"]')
@@ -29,16 +29,16 @@ test('yearly payment forms add edit pause resume and update the planning assumpt
         ->fill('#payment-name', 'Medical estimate')
         ->fill('#payment-amount', '1200.00')
         ->press('Save payment')
-        ->assertSee('Yearly payment updated.')
+        ->assertSee('Recurring expense updated.')
         ->assertNotPresent('[role="dialog"]')
         ->click('[aria-label="Actions for Medical estimate"]')
         ->click('[aria-label="Pause Medical estimate"]')
-        ->assertSee('Yearly payment paused.')
+        ->assertSee('Recurring expense paused.')
         ->assertSee('No active commitments')
         ->click('[role="tab"]:has-text("Paused")')
         ->click('[aria-label="Actions for Medical estimate"]')
         ->click('[aria-label="Resume Medical estimate"]')
-        ->assertSee('Yearly payment resumed.')
+        ->assertSee('Recurring expense resumed.')
         ->click('[role="tab"]:has-text("Active")')
         ->click('[aria-label="Edit planning rate"]')
         ->fill('#planning-rate', '3.7500')
@@ -61,7 +61,7 @@ test('yearly payment forms add edit pause resume and update the planning assumpt
     $this->assertDatabaseHas('yearly_payment_settings', ['user_id' => $owner->id, 'pen_per_usd' => '3.7500']);
 });
 
-test('the yearly payment planner shows full-year native targets and adds the PEN estimate once a rate is set', function () {
+test('the recurring expense planner shows full-year native targets and adds the PEN estimate once a rate is set', function () {
     $owner = User::factory()->create();
     YearlyPayment::factory()->for($owner, 'owner')->create(['amount_minor' => 120000, 'cushion_minor' => 12000]);
     YearlyPayment::factory()->for($owner, 'owner')->create(['amount_minor' => 12000, 'currency' => 'USD']);
@@ -107,7 +107,7 @@ test('the mobile planner opens the editor and keeps exact values when validation
         ->select('#payment-due-month', '10')
         ->select('#payment-due-day', '09')
         ->press('Save payment')
-        ->assertSee('Yearly payment updated.')
+        ->assertSee('Recurring expense updated.')
         ->assertNotPresent('[role="dialog"]')
         ->click('[aria-label="Edit planning rate"]')
         ->fill('#planning-rate', 'bad rate')
@@ -118,7 +118,7 @@ test('the mobile planner opens the editor and keeps exact values when validation
         ->screenshot(filename: 'yearly-payments-mobile');
 });
 
-test('Spending creates or links yearly payments without leaving the filtered workspace', function (string $workspace) {
+test('Spending creates or links recurring expenses without leaving the filtered workspace', function (string $workspace) {
     $this->travelTo(CarbonImmutable::parse('2026-10-08 12:00:00', 'America/Lima'));
     $owner = User::factory()->create();
     $first = Transaction::factory()->for($owner, 'owner')->spending()->usd()->create(['description' => 'Insurance first', 'amount_minor' => 12345, 'occurred_on' => '2026-10-01']);
@@ -131,38 +131,38 @@ test('Spending creates or links yearly payments without leaving the filtered wor
     }
 
     $page->click('[aria-label="Actions for Insurance first"]')
-        ->click('Mark as yearly payment')
+        ->click('Mark as recurring')
         ->assertValue('#payment-name', 'Insurance first')
         ->assertValue('#payment-amount', '123.45')
         ->assertValue('#payment-currency', 'USD')
-        ->assertValue('#payment-due-month', '10')
+        ->assertValue('#payment-first', '2026-11-01')->select('#payment-frequency', 'yearly')->assertValue('#payment-due-month', '10')
         ->assertValue('#payment-due-day', '01')
         ->fill('#payment-name', 'Annual insurance')
         ->fill('#payment-amount', '150.00')
         ->select('#payment-due-month', '11')
         ->select('#payment-due-day', '05')
         ->press('Add payment')
-        ->assertSee('Yearly payment linked.')
+        ->assertSee('Recurring expense linked.')
         ->assertPathIs('/'.$workspace)
         ->assertValue('#transaction-search', 'Insurance')
         ->click('[aria-label="Actions for Insurance renewal"]')
-        ->click('Mark as yearly payment')
+        ->click('Mark as recurring')
         ->assertValue('#yearly-payment-choice', 'new');
 
     $payment = YearlyPayment::query()->where('user_id', $owner->id)->firstOrFail();
     $page->select('#yearly-payment-choice', (string) $payment->id)
         ->press('Link payment')
-        ->assertSee('Yearly payment linked.')
+        ->assertSee('Recurring expense linked.')
         ->assertValue('#transaction-search', 'Insurance')
         ->click('[aria-label="Actions for Insurance renewal"]')
-        ->click('Mark as yearly payment')
-        ->assertSee('Edit yearly payment')
+        ->click('Mark as recurring')
+        ->assertSee('Edit recurring expense')
         ->assertValue('#payment-name', 'Annual insurance')
         ->assertValue('#payment-amount', '150.00')
         ->assertNotPresent('#yearly-payment-choice')
         ->fill('#payment-name', 'Updated annual insurance')
         ->press('Save payment')
-        ->assertSee('Yearly payment updated.')
+        ->assertSee('Recurring expense updated.')
         ->assertPathIs('/'.$workspace)
         ->assertValue('#transaction-search', 'Insurance')
         ->assertNoJavaScriptErrors();
@@ -187,7 +187,7 @@ test('desktop planner keeps its controls visible while the commitment table scro
         ->assertScript(<<<'JS'
             (() => {
                 const scroller = document.querySelector('[data-test="yearly-payments-scroll"]');
-                const add = [...document.querySelectorAll('button')].find(button => button.textContent.includes('Add yearly payment'));
+                const add = [...document.querySelectorAll('button')].find(button => button.textContent.includes('Add recurring expense'));
                 const before = add.getBoundingClientRect().top;
                 const tabs = [...document.querySelectorAll('[role="tablist"]')].find(tabs => tabs.textContent.includes('Active'));
                 scroller.scrollTop = 1000;
@@ -209,7 +209,7 @@ test('recurring due dates offer valid days support leap day and can be cleared',
     $owner = User::factory()->create();
     $this->actingAs($owner);
 
-    $page = visit('/yearly-payments')->on()->mobile()->click('Add yearly payment');
+    $page = visit('/yearly-payments')->on()->mobile()->click('Add recurring expense')->select('#payment-frequency', 'yearly');
     $page->fill('#payment-name', 'Annual renewal')
         ->fill('#payment-amount', '120.00')
         ->select('#payment-due-month', '01')
@@ -229,7 +229,7 @@ test('recurring due dates offer valid days support leap day and can be cleared',
         ->assertNoJavaScriptErrors()
         ->screenshot(filename: 'yearly-payments-due-date-mobile')
         ->press('Add payment')
-        ->assertSee('Yearly payment added.')
+        ->assertSee('Recurring expense added.')
         ->assertNotPresent('[role="dialog"]');
 
     $this->assertDatabaseHas('yearly_payments', ['user_id' => $owner->id, 'name' => 'Annual renewal', 'due_month_day' => '02-29']);
@@ -240,9 +240,22 @@ test('recurring due dates offer valid days support leap day and can be cleared',
         ->select('#payment-due-month', '')
         ->assertScript('document.querySelector("#payment-due-day").disabled')
         ->press('Save payment')
-        ->assertSee('Yearly payment updated.')
+        ->assertSee('Recurring expense updated.')
         ->assertNotPresent('[role="dialog"]')
         ->assertNoJavaScriptErrors();
 
     $this->assertDatabaseHas('yearly_payments', ['user_id' => $owner->id, 'name' => 'Annual renewal', 'due_month_day' => null]);
+});
+
+test('monthly bills can be matched, undone and moved from the recurring expenses page', function () {
+    $this->travelTo(CarbonImmutable::parse('2026-10-09 12:00:00', 'America/Lima'));
+    $owner = User::factory()->create();
+    $this->actingAs($owner);
+    Transaction::factory()->for($owner, 'owner')->spending()->pen()->create(['occurred_on' => '2026-10-08', 'amount_minor' => 9500, 'description' => 'Home internet']);
+    visit('/yearly-payments')->resize(1360, 830)
+        ->click('Add recurring expense')->fill('#payment-name', 'Home internet')->fill('#payment-amount', '90')->fill('#payment-first', '2026-10-08')->press('Add payment')
+        ->assertSee('Recurring expense added.')->click('[role="tab"]:has-text("Bills")')->assertSee('Match charge')
+        ->screenshot(filename: 'recurring-bills')->press('Match charge')->assertSee('Undo match')->assertSee('S/ 95.00')
+        ->press('Undo match')->assertSee('Match charge')->click('li:has-text("Match charge") button:has-text("Reschedule")')
+        ->fill('[aria-label="New due date"]', '2026-10-25')->press('Save date')->assertDontSee('Match charge')->assertNoJavaScriptErrors();
 });

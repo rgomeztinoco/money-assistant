@@ -1,0 +1,96 @@
+<?php
+
+use App\Models\Budget;
+use App\Models\Category;
+use App\Models\Transaction;
+use App\Models\User;
+use App\Models\YearlyPayment;
+use Carbon\CarbonImmutable;
+use Inertia\Testing\AssertableInertia as Assert;
+
+beforeEach(function () {
+    $this->travelTo(CarbonImmutable::parse('2026-01-15 16:00 UTC'));
+    $this->owner = User::factory()->create();
+    $this->actingAs($this->owner);
+    $this->category = Category::factory()->for($this->owner, 'owner')->create();
+    Budget::factory()->for($this->owner, 'owner')->create(['category_id' => $this->category->id, 'currency' => 'PEN', 'month' => '2026-01', 'limit_minor' => 50000]);
+    $this->input = ['name' => 'Internet', 'amount' => '90', 'currency' => 'PEN', 'frequency' => 'monthly', 'first_due_on' => '2026-01-15', 'category_id' => $this->category->id];
+    $this->charges = Transaction::factory()->for($this->owner, 'owner')->for($this->category)->spending()->pen()->state(['description' => 'Internet', 'amount_minor' => 9000, 'occurred_on' => '2026-01-15']);
+});
+
+test('a recurring expense created from spending reserves the next bill and replaces it with one matching charge', function () {
+    $source = $this->charges->create(['occurred_on' => '2025-12-15']);
+    $this->post(route('transactions.yearly_payment.store', $source), $this->input)->assertSessionHasNoErrors();
+    $this->get('/yearly-payments')->assertInertia(fn (Assert $p) => $p->where('occurrences.0.status', 'planned')->where('plan.native_targets.0.annual_target_minor', '0')->has('plan.commitments', 0)->where('recurring_plans.0.frequency', 'monthly'));
+    $this->get('/budgets')->assertInertia(fn (Assert $p) => $p->where('summary.actual_minor', '0')->where('summary.planned_minor', '9000')->where('summary.available_minor', '41000'));
+    $charge = $this->charges->create(['category_id' => null]);
+    $this->get('/yearly-payments')->assertInertia(fn (Assert $p) => $p->where('occurrences.0.status', 'paid')->where('occurrences.0.transaction_id', $charge->id));
+    $this->get('/budgets')->assertInertia(fn (Assert $p) => $p->where('summary.actual_minor', '9000')->where('summary.planned_minor', '0')->where('summary.recurring_paid_minor', '9000')->where('summary.available_minor', '41000'));
+});
+
+test('amount differences and competing charges require confirmation and undo restores the reservation', function (bool $ambiguous) {
+    $this->post('/yearly-payments', $this->input)->assertSessionHasNoErrors();
+    $charge = $this->charges->create(['amount_minor' => $ambiguous ? 9000 : 9500]);
+    if ($ambiguous) {
+        $this->charges->create();
+    }
+    $this->get('/yearly-payments')->assertInertia(fn (Assert $p) => $p->where('occurrences.0.status', 'planned')->has('occurrences.0.candidates', $ambiguous ? 2 : 1));
+    $url = route('yearly_payments.occurrences.update', YearlyPayment::firstOrFail());
+    $this->put($url, ['scheduled_on' => '2026-01-15', 'action' => 'match', 'transaction_id' => $charge->id])->assertSessionHasNoErrors();
+    $this->get('/budgets')->assertInertia(fn (Assert $p) => $p->where('summary.planned_minor', '0')->where('summary.recurring_paid_minor', (string) $charge->amount_minor));
+    $this->put($url, ['scheduled_on' => '2026-01-15', 'action' => 'undo'])->assertSessionHasNoErrors();
+    $this->get('/budgets')->assertInertia(fn (Assert $p) => $p->where('summary.planned_minor', '9000')->where('summary.recurring_paid_minor', '0'));
+})->with([true, false]);
+
+test('overdue and current reservations stay separate through a skip or date change', function () {
+    $this->post('/yearly-payments', [...$this->input, 'first_due_on' => '2025-12-31'])->assertSessionHasNoErrors();
+    $url = route('yearly_payments.occurrences.update', YearlyPayment::firstOrFail());
+    $this->get('/yearly-payments')->assertInertia(fn (Assert $p) => $p->where('occurrences.0.status', 'overdue')->where('occurrences.1.due_on', '2026-01-31')->where('occurrences.2.due_on', '2026-02-28'));
+    $this->get('/budgets')->assertInertia(fn (Assert $p) => $p->where('summary.planned_minor', '18000')->where('summary.overdue_minor', '9000')->where('budgets.0.available_minor', '32000'));
+    $this->put($url, ['scheduled_on' => '2025-12-31', 'action' => 'skip'])->assertSessionHasNoErrors();
+    $this->put($url, ['scheduled_on' => '2026-01-31', 'action' => 'reschedule', 'rescheduled_to' => '2026-02-02'])->assertSessionHasNoErrors();
+    $this->get('/budgets')->assertInertia(fn (Assert $p) => $p->where('summary.planned_minor', '0'));
+    $this->get('/budgets?period=month&anchor=2026-02-01')->assertInertia(fn (Assert $p) => $p->where('summary.planned_minor', '18000'));
+    $this->assertDatabaseCount('transactions', 0);
+});
+
+test('annual savings include the cushion but only the bill is reserved in the due month', function () {
+    $this->post('/yearly-payments', [...$this->input, 'frequency' => 'yearly', 'amount' => '2400', 'cushion' => '120', 'first_due_on' => '2026-11-05'])->assertSessionHasNoErrors();
+    $this->get('/yearly-payments')->assertInertia(fn (Assert $p) => $p->where('plan.native_targets.0.monthly_recommendation_minor', '21000'));
+    $this->get('/budgets')->assertInertia(fn (Assert $p) => $p->where('summary.planned_minor', '0'));
+    $this->get('/budgets?period=month&anchor=2026-11-01')->assertInertia(fn (Assert $p) => $p->where('summary.planned_minor', '240000'));
+});
+
+test('only the owner can match a valid bill to an eligible charge', function () {
+    $this->post('/yearly-payments', $this->input)->assertSessionHasNoErrors();
+    $plan = YearlyPayment::firstOrFail();
+    $url = route('yearly_payments.occurrences.update', $plan);
+    $data = ['scheduled_on' => '2026-01-15', 'action' => 'match'];
+    $other = User::factory()->create();
+    $this->put($url, $data + ['transaction_id' => $this->charges->create(['user_id' => $other->id])->id])->assertNotFound();
+    foreach ([['currency' => 'USD'], ['description' => 'Unrelated'], ['occurred_on' => '2026-01-11'], ['voided_at' => now()]] as $attributes) {
+        $this->put($url, $data + ['transaction_id' => $this->charges->create($attributes)->id])->assertSessionHasErrors('action');
+    }
+    $this->actingAs($other)->put($url, ['action' => 'skip', 'scheduled_on' => '2026-01-15'])->assertForbidden();
+    $this->assertDatabaseCount('recurring_occurrences', 0);
+});
+
+test('pausing a weekly plan keeps matched spending out of the ordinary pace and resuming skips paused dates', function () {
+    $this->post('/yearly-payments', [...$this->input, 'frequency' => 'weekly'])->assertSessionHasNoErrors();
+    $this->charges->create();
+    $url = route('yearly_payments.state.update', YearlyPayment::firstOrFail());
+    $this->put($url, ['is_active' => false])->assertSessionHasNoErrors();
+    $this->get('/budgets')->assertInertia(fn (Assert $p) => $p->where('summary.recurring_paid_minor', '9000')->where('summary.planned_minor', '0'));
+    $this->travelTo(CarbonImmutable::parse('2026-01-26 16:00 UTC'));
+    $this->put($url, ['is_active' => true])->assertSessionHasNoErrors();
+    $this->get('/budgets')->assertInertia(fn (Assert $p) => $p->where('summary.recurring_paid_minor', '9000')->where('summary.planned_minor', '9000')->where('summary.overdue_minor', '0'));
+});
+
+test('a price change keeps the paid bill linked and only changes future reservations', function () {
+    $this->post('/yearly-payments', $this->input)->assertSessionHasNoErrors();
+    $this->charges->create();
+    $plan = YearlyPayment::firstOrFail();
+    $this->put(route('yearly_payments.update', $plan), [...$this->input, 'amount' => '105'])->assertSessionHasNoErrors();
+    $this->get('/budgets')->assertInertia(fn (Assert $p) => $p->where('summary.recurring_paid_minor', '9000')->where('summary.planned_minor', '0'));
+    $this->get('/yearly-payments')->assertInertia(fn (Assert $p) => $p->where('recurring_plans.0.next_due_on', '2026-02-15')->where('occurrences.1.amount_minor', '10500'));
+});
