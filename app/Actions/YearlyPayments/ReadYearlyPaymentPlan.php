@@ -22,7 +22,7 @@ final class ReadYearlyPaymentPlan
     {
         $timezone = config('app.reporting_timezone');
         $today = CarbonImmutable::now($timezone)->startOfDay();
-        $payments = YearlyPayment::query()->whereBelongsTo($owner, 'owner')->orderBy('id')->get();
+        $payments = YearlyPayment::query()->whereBelongsTo($owner, 'owner')->where('frequency', 'yearly')->orderBy('id')->get();
         $commitments = $payments->map(fn (YearlyPayment $payment): array => [
             'id' => $payment->id,
             'name' => $payment->name,

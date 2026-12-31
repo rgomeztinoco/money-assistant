@@ -31,8 +31,16 @@ import { BudgetTable } from './budget-table';
 export type BudgetAmounts = {
     limit_minor: string | null;
     actual_minor: string;
-    remaining_minor: string | null;
-    daily: { date: string; actual_minor: string | null; pace_minor: string }[];
+    available_minor: string | null;
+    planned_minor: string;
+    overdue_minor: string;
+    recurring_paid_minor: string;
+    daily: {
+        planned_minor: string;
+        date: string;
+        actual_minor: string | null;
+        pace_minor: string;
+    }[];
 };
 
 export type CategoryReport = BudgetAmounts & {
@@ -48,7 +56,7 @@ export type CategoryReport = BudgetAmounts & {
 export type Budget = CategoryReport & {
     id: number;
     limit_minor: string;
-    remaining_minor: string;
+    available_minor: string;
     monthly: Record<
         string,
         { id: number; limit_minor: string; period_minor: string }
@@ -104,7 +112,7 @@ export default function Budgets({
         ? today.slice(0, 7)
         : months[0];
     const over = budgets.filter(
-        (budget) => BigInt(budget.remaining_minor) < 0n,
+        (budget) => BigInt(budget.available_minor) < 0n,
     );
     const filtered = overOnly && over.length > 0;
     const visible = filtered ? over : budgets;

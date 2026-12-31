@@ -2,10 +2,13 @@
 
 namespace App\Http\Requests;
 
+use App\Actions\RecurringExpenses\Schedule;
 use App\Currency;
 use App\CurrencyAmount;
+use App\Models\Transaction;
 use App\Models\YearlyPayment;
 use App\Rules\CurrencyAmountRule;
+use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -25,6 +28,10 @@ class SaveYearlyPaymentRequest extends FormRequest
         $currency = is_string($this->input('currency')) ? Currency::tryFrom($this->input('currency')) : null;
 
         return [
+            'frequency' => ['sometimes', Rule::in(['weekly', 'monthly', 'yearly'])],
+            'category_id' => ['nullable', 'integer', Rule::exists('categories', 'id')->where('user_id', $this->user()->getKey())->whereNull('archived_at')],
+            'merchant' => ['nullable', 'string', 'max:255'],
+            'first_due_on' => ['required_if:frequency,weekly,monthly', 'nullable', 'date_format:Y-m-d', 'after_or_equal:2000-01-01', 'before:2100-01-01'],
             'name' => ['required', 'string', 'max:255'],
             'amount' => ['required', 'string', new CurrencyAmountRule($currency, mustBePositive: true)],
             'currency' => ['required', Rule::enum(Currency::class)],
@@ -37,18 +44,38 @@ class SaveYearlyPaymentRequest extends FormRequest
         ];
     }
 
-    /** @return array{name: string, amount_minor: int, currency: string, cushion_minor: int, due_month_day: string|null} */
     public function paymentAttributes(): array
     {
         $data = $this->validated();
+        $source = $this->route('transaction');
+        $transaction = $source instanceof Transaction ? $source : null;
         $currency = Currency::from($data['currency']);
+        $frequency = $data['frequency'] ?? 'yearly';
+        $yearly = $frequency === 'yearly';
+        $due = $yearly ? ($data['due_month_day'] ?? null) : null;
+        $first = $data['first_due_on'] ?? null;
+        $existing = $this->route('yearly_payment');
+        if ($yearly && $due && ! $first) {
+            $today = CarbonImmutable::parse(now(config('app.reporting_timezone'))->toDateString());
+            $anchor = $transaction?->occurred_on;
+            $year = $anchor ? $anchor->year + 1 : $today->year;
+            if ($existing instanceof YearlyPayment && $existing->due_month_day === $due && $existing->first_due_on) {
+                $first = $existing->first_due_on;
+            } else {
+                $first = Schedule::anniversary($due, $year)->toDateString();
+                if (! $anchor && $first < $today->toDateString()) {
+                    $first = Schedule::anniversary($due, $year + 1)->toDateString();
+                }
+            }
+        }
 
         return [
             'name' => $data['name'],
             'amount_minor' => CurrencyAmount::minorUnits($data['amount'], $currency),
             'currency' => $currency->value,
-            'cushion_minor' => CurrencyAmount::minorUnits($data['cushion'] ?? '0', $currency),
-            'due_month_day' => $data['due_month_day'] ?? null,
+            'cushion_minor' => $yearly ? CurrencyAmount::minorUnits($data['cushion'] ?? '0', $currency) : 0,
+            'frequency' => $frequency, 'category_id' => $data['category_id'] ?? null, 'merchant' => $data['merchant'] ?? $transaction?->description,
+            'first_due_on' => $first, 'due_month_day' => $yearly ? ($due ?? ($first ? substr($first, 5) : null)) : null,
         ];
     }
 

@@ -2,7 +2,7 @@
 
 namespace App\Http\Controllers;
 
-use App\Actions\YearlyPayments\ReadYearlyPaymentPlan;
+use App\Actions\RecurringExpenses\ReadRecurringPlan;
 use App\Http\Requests\LinkTransactionYearlyPaymentRequest;
 use App\Models\Transaction;
 use App\Models\YearlyPayment;
@@ -16,13 +16,15 @@ use Inertia\Inertia;
 
 class TransactionYearlyPaymentController extends Controller
 {
-    public function show(Request $request, Transaction $transaction, ReadYearlyPaymentPlan $plan): JsonResponse
+    public function show(Request $request, Transaction $transaction, ReadRecurringPlan $plan): JsonResponse
     {
         abort_unless($transaction->user_id === $request->user()->getKey(), 403);
         abort_unless($transaction->kind === TransactionKind::Spending && $transaction->voided_at === null, 403);
 
-        return response()->json([
-            'commitments' => $plan->handle($request->user())['commitments'],
+        $data = $plan->handle($request->user(), false);
+
+        return response()->json(['category_options' => $data['category_options'], 'category_id' => $transaction->category_id,
+            'commitments' => $data['recurring_plans'],
             'yearly_payment_id' => $transaction->yearly_payment_id,
         ]);
     }
@@ -48,7 +50,7 @@ class TransactionYearlyPaymentController extends Controller
             $transaction->save();
         });
 
-        Inertia::flash('toast', ['type' => 'success', 'message' => 'Yearly payment linked.']);
+        Inertia::flash('toast', ['type' => 'success', 'message' => 'Recurring expense linked.']);
 
         return $this->redirectToWorkspace('yearly_payments.index');
     }

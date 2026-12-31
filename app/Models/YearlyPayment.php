@@ -20,11 +20,13 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property string|null $due_month_day
  * @property bool $is_active
  */
-#[Fillable(['user_id', 'name', 'amount_minor', 'currency', 'cushion_minor', 'due_month_day', 'is_active'])]
+#[Fillable(['user_id', 'name', 'amount_minor', 'currency', 'cushion_minor', 'due_month_day', 'is_active', 'frequency', 'category_id', 'first_due_on', 'merchant', 'paused_on'])]
 class YearlyPayment extends Model
 {
     /** @use HasFactory<YearlyPaymentFactory> */
     use HasFactory;
+
+    protected $attributes = ['frequency' => 'yearly', 'first_due_on' => null, 'category_id' => null, 'merchant' => null, 'paused_on' => null];
 
     /** @return BelongsTo<User, $this> */
     public function owner(): BelongsTo
@@ -42,6 +44,7 @@ class YearlyPayment extends Model
     protected function casts(): array
     {
         return [
+            'category_id' => 'integer',
             'amount_minor' => 'integer',
             'currency' => Currency::class,
             'cushion_minor' => 'integer',
