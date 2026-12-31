@@ -163,6 +163,7 @@ test('the owner can confirm more than 110 statement movements without losing fie
     $page = visit($this->browserApplicationUrl.'/login');
     $page->type('#email', $owner->email)->type('#password', 'password')
         ->click('[data-test="login-button"]')->assertPathIs('/')
+        ->assertPresent('[data-test="home-context-bar"]')
         ->navigate($this->browserApplicationUrl.'/statement-imports/create');
     selectPdfInBrowser($page, '#preview-statement', SyntheticPdf::fromText($statement));
 
@@ -207,6 +208,7 @@ test('BCP WARDA rows preview and confirm as Savings', function () {
         ->type('#password', 'password')
         ->click('[data-test="login-button"]')
         ->assertPathIs('/')
+        ->assertPresent('[data-test="home-context-bar"]')
         ->navigate($this->browserApplicationUrl.'/statement-imports/create');
     selectPdfInBrowser($page, '#preview-statement', $pdf);
     $page
@@ -268,6 +270,7 @@ test('an abandoned preview remains transient and is editable on a mobile viewpor
         ->type('#password', 'password')
         ->click('[data-test="login-button"]')
         ->assertPathIs('/')
+        ->assertPresent('[data-test="home-context-bar"]')
         ->navigate($this->browserApplicationUrl.'/statement-imports/create')
         ->resize(390, 844);
 
@@ -343,6 +346,7 @@ test('a statement candidate can be selected by only one movement at a time', fun
     $page = visit($this->browserApplicationUrl.'/login');
     $page->type('#email', $owner->email)->type('#password', 'password')
         ->click('[data-test="login-button"]')->assertPathIs('/')
+        ->assertPresent('[data-test="home-context-bar"]')
         ->navigate($this->browserApplicationUrl.'/statement-imports/create');
     selectPdfInBrowser($page, '#preview-statement', SyntheticPdf::fromText($statement));
 

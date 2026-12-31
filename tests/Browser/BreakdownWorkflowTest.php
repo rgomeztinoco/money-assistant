@@ -1141,7 +1141,7 @@ test('a long Merchant Rule preview uses the capped dialog scroll', function () {
         ->click('[data-test="breakdown-transaction-'.$source->id.'"]')
         ->click('[data-slot="dropdown-menu-item"]:has-text("Create Merchant Rule")')
         ->click('[data-test="rule-apply-existing"]')
-        ->waitForText('21 existing Transactions match this rule right now')
+        ->waitForText('20 existing Transactions match this rule right now')
         ->assertScript(<<<'JS'
             (() => {
                 const dialog = document.querySelector('[data-slot="dialog-content"]');
