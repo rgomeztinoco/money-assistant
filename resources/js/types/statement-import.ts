@@ -29,8 +29,8 @@ export type StatementMatchCandidate = {
     kind: TransactionKind;
     transfer_purpose: TransferPurpose | null;
     compatible_classifications: StatementClassification[];
-    date_difference_days: number;
-    evidence: Record<string, boolean>;
+    date_difference_days?: number;
+    evidence?: Record<string, boolean>;
 };
 
 export type StatementMatchReviewReason =
@@ -111,6 +111,7 @@ export type StatementImportPreview = {
     instrument_label: string;
     instrument_last_four: string | null;
     movements: StatementPreviewMovement[];
+    transfers: StatementMatchCandidate[];
     informational_values: Array<{
         label: string;
         value: string;

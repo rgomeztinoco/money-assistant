@@ -1,4 +1,4 @@
-import { Form } from '@inertiajs/react';
+import { Form, router } from '@inertiajs/react';
 import { useEffect, useState } from 'react';
 import {
     applyExisting,
@@ -37,10 +37,12 @@ type RuleMatchPreview = {
 
 export function MerchantRuleHistoryDialog({
     ruleId,
+    sourceId,
     draft,
     onClose,
 }: {
     ruleId?: number;
+    sourceId: number;
     draft?: MerchantRuleDraft;
     onClose: () => void;
 }) {
@@ -56,11 +58,15 @@ export function MerchantRuleHistoryDialog({
             ? matches.url({
                   query: {
                       merchant: draft.merchant,
+                      category_id: draft.category_id,
+                      source_transaction_id: sourceId,
                       transaction_kind: draft.transaction_kind,
                       currency: draft.currency,
                   },
               })
-            : ruleMatches.url(ruleId!);
+            : ruleMatches.url(ruleId!, {
+                  query: { source_transaction_id: sourceId },
+              });
 
         fetch(url, {
             signal: controller.signal,
@@ -74,6 +80,30 @@ export function MerchantRuleHistoryDialog({
                 return response.json() as Promise<RuleMatchPreview>;
             })
             .then((result) => {
+                if (controller.signal.aborted) {
+                    return;
+                }
+
+                if (result.count === 0) {
+                    if (!draft) {
+                        onClose();
+
+                        return;
+                    }
+
+                    router.post(
+                        store.url(),
+                        { ...draft, enabled: true, apply_existing: false },
+                        {
+                            preserveScroll: true,
+                            onSuccess: onClose,
+                            onError: () => setPreviewError(true),
+                        },
+                    );
+
+                    return;
+                }
+
                 setPreview(result);
                 setPreviewError(false);
             })
@@ -84,7 +114,11 @@ export function MerchantRuleHistoryDialog({
             });
 
         return () => controller.abort();
-    }, [ruleId, draft, retry]);
+    }, [ruleId, draft, retry, sourceId, onClose]);
+
+    if (!preview && !previewError) {
+        return null;
+    }
 
     return (
         <AlertDialog open onOpenChange={(open) => !open && onClose()}>
@@ -111,7 +145,7 @@ export function MerchantRuleHistoryDialog({
                                   enabled: true,
                                   apply_existing: applyHistory,
                               }
-                            : data
+                            : { ...data, source_transaction_id: sourceId }
                     }
                     options={{ preserveScroll: true, preserveState: true }}
                     onSuccess={onClose}
@@ -120,14 +154,6 @@ export function MerchantRuleHistoryDialog({
                     {({ processing, errors }) => (
                         <>
                             <div className="min-h-0 overflow-y-auto type-body wrap-anywhere">
-                                {preview === null && !previewError && (
-                                    <p
-                                        role="status"
-                                        className="flex items-center gap-2"
-                                    >
-                                        <Spinner /> Finding matches…
-                                    </p>
-                                )}
                                 {previewError && (
                                     <div className="grid gap-2">
                                         <p role="alert">

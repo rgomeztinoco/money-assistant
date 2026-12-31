@@ -142,26 +142,25 @@ test('a rule created from a Transaction leaves history unchanged until the owner
     expect($source->refresh()->category_id)->toBe($oldCategory->id)
         ->and($previous->refresh()->category_id)->toBeNull();
 
-    $this->getJson(route('merchant_rules.rule_matches', $rule))
+    $this->getJson(route('merchant_rules.rule_matches', [$rule, 'source_transaction_id' => $source->id]))
         ->assertOk()
-        ->assertJsonPath('count', 2)
+        ->assertJsonPath('count', 1)
         ->assertJsonPath('category', 'Groceries')
-        ->assertJsonPath('transactions.0.id', $source->id)
-        ->assertJsonPath('transactions.1.id', $previous->id);
+        ->assertJsonPath('transactions.0.id', $previous->id);
 
     $this->from($workspace)
-        ->post(route('merchant_rules.apply_existing', $rule))
+        ->post(route('merchant_rules.apply_existing', [$rule, 'source_transaction_id' => $source->id]))
         ->assertRedirect($workspace)
-        ->assertInertiaFlash('toast.message', '2 previous Transactions updated.')
+        ->assertInertiaFlash('toast.message', '1 previous Transaction updated.')
         ->assertInertiaFlashMissing('toast.description');
 
-    expect($source->refresh()->category_id)->toBe($newCategory->id)
-        ->and($source->merchant_rule_id)->toBe($rule->id)
+    expect($source->refresh()->category_id)->toBe($oldCategory->id)
+        ->and($source->merchant_rule_id)->toBeNull()
         ->and($previous->refresh()->category_id)->toBe($newCategory->id)
         ->and($previous->merchant_rule_id)->toBe($rule->id)
         ->and($otherKind->refresh()->category_id)->toBeNull();
 
-    $this->getJson(route('merchant_rules.rule_matches', $rule))
+    $this->getJson(route('merchant_rules.rule_matches', [$rule, 'source_transaction_id' => $source->id]))
         ->assertOk()
         ->assertJsonPath('count', 0);
 });
@@ -198,6 +197,8 @@ test('creating a rule can apply to existing matching Transactions while preservi
         'category_assignment_provenance' => CategoryAssignmentProvenance::Owner,
     ]);
     $otherKind = Transaction::factory()->for($owner, 'owner')->refund()->pen()->create(['description' => 'Market Plaza']);
+    $previous = Transaction::factory()->for($owner, 'owner')->spending()->pen()->create(['description' => 'Market Plaza']);
+    $unchanged = Transaction::factory()->for($owner, 'owner')->spending()->pen()->create(['description' => 'Market Plaza', 'category_id' => $newCategory->id, 'category_assignment_provenance' => CategoryAssignmentProvenance::Owner]);
     $workspace = route('breakdown.index', ['period' => 'month']);
 
     $this->actingAs($owner)
@@ -217,8 +218,10 @@ test('creating a rule can apply to existing matching Transactions while preservi
         ->assertInertiaFlash('toast.message', 'Merchant Rule created and 1 Transaction updated.')
         ->assertSessionHasNoErrors();
 
-    expect($matching->refresh()->category_id)->toBe($newCategory->id)
-        ->and($matching->category_assignment_provenance)->toBe(CategoryAssignmentProvenance::MerchantRule)
+    expect($matching->refresh()->category_id)->toBe($oldCategory->id)
+        ->and($unchanged->refresh()->merchant_rule_id)->toBeNull()
+        ->and($previous->refresh()->category_id)->toBe($newCategory->id)
+        ->and($previous->category_assignment_provenance)->toBe(CategoryAssignmentProvenance::MerchantRule)
         ->and($otherKind->refresh()->category_id)->toBeNull();
 });
 

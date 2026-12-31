@@ -32,6 +32,7 @@ final readonly class StatementImportPreview
         public array $movements,
         public array $informationalValues,
         public array $reconciliation,
+        public array $transfers = [],
     ) {}
 
     /**
@@ -154,6 +155,7 @@ final readonly class StatementImportPreview
             'informational_values' => $this->informationalValues,
             'reconciliation' => $this->reconciliation,
             'confirmation' => $this->confirmationData(),
+            'transfers' => $this->transfers,
         ];
     }
 
@@ -357,6 +359,17 @@ final readonly class StatementImportPreview
         $transactionIdInput = $edit['transaction_id'] ?? null;
         $transactionId = $this->positiveInteger($transactionIdInput);
         $validationField = "movements.{$movementIndex}.resolution";
+
+        if ($resolution === 'link' && $transactionId !== null && ($edit['owner_confirmed_match'] ?? false) === true
+            && $classification->transferPurpose() !== null
+            && ($occurredOn->toDateString() !== $source->occurredOn->toDateString() || $amountMinor !== $source->amountMinor || $currency !== $source->currency || $classification !== $source->classification)) {
+            $transfer = collect($this->transfers)->firstWhere('id', $transactionId);
+            if ($transfer && $transfer['transfer_purpose'] === $classification->transferPurpose()->value) {
+                $this->validateCandidateDetails($transfer, $source, $classification, $occurredOn, $amountMinor, $currency, $validationField);
+
+                return [StatementMovementResolution::Linked, $transactionId, ['owner_confirmed' => true]];
+            }
+        }
 
         if ($match->status === StatementMovementMatchStatus::Matched) {
             if ($resolution === 'create'

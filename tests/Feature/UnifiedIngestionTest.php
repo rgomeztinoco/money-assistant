@@ -767,3 +767,23 @@ test('recorded coverage distinguishes partial and fully verified periods', funct
         ->status->toBe('verified')
         ->verified_periods->toHaveCount(2);
 });
+
+test('a purchase with the same outgoing amount as a recorded transfer requires an explicit decision', function () {
+    $owner = User::factory()->create();
+    $transfer = Transaction::factory()->for($owner, 'owner')->transfer()->pen()->create([
+        'description' => 'My second account', 'amount_minor' => 1000, 'occurred_on' => '2026-02-03',
+    ]);
+    $workflow = app(StatementImportWorkflow::class);
+    $file = fn () => UploadedFile::fake()->createWithContent('statement.pdf', unifiedIngestionStatementPdf());
+    $preview = $workflow->preview($owner, $file());
+    $confirmation = unifiedIngestionConfirmation($preview);
+    expect($confirmation['movements'][3]['resolution'])->toBe('needs_resolution')
+        ->and($preview->movements[3]->match->candidates[0]['id'])->toBe($transfer->id);
+    expect(fn () => $workflow->confirm($owner, $file(), $confirmation))->toThrow(StatementImportValidationException::class);
+    $confirmation['movements'][3] = array_replace($confirmation['movements'][3], [
+        'classification' => 'transfer', 'resolution' => 'link', 'transaction_id' => $transfer->id, 'owner_confirmed_match' => true,
+    ]);
+    $workflow->confirm($owner, $file(), $confirmation);
+    expect($transfer->refresh()->statementMovement)->not->toBeNull()
+        ->and($owner->transactions()->count())->toBe(5);
+});

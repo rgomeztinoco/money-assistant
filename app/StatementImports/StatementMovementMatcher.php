@@ -99,6 +99,8 @@ final class StatementMovementMatcher
             movements: $movements,
             informationalValues: $preview->informationalValues,
             reconciliation: $preview->reconciliation,
+            transfers: $transactions->filter(fn (Transaction $transaction) => $transaction->kind === TransactionKind::Transfer)
+                ->map($this->candidate(...))->values()->all(),
         );
     }
 
@@ -154,31 +156,15 @@ final class StatementMovementMatcher
                 && ($lastFourMatches || $labelMatches)
                 && $conflictingFieldCount > 0;
 
-            if (! $isPlausible && ! $hasIdentityConflict) {
+            $possibleTransfer = $transaction->kind === TransactionKind::Transfer
+                && $amountMatches && $currencyMatches && $directionMatches && $dateMatches;
+
+            if (! $isPlausible && ! $hasIdentityConflict && ! $possibleTransfer) {
                 return null;
             }
 
             return [
-                'id' => $transaction->id,
-                'occurred_on' => $transaction->occurred_on->toDateString(),
-                'amount_minor' => (string) $transaction->amount_minor,
-                'currency' => $transaction->currency->value,
-                'direction' => $transaction->direction->value,
-                'description' => $transaction->description,
-                'instrument_label' => $transaction->instrument_label,
-                'instrument_last_four' => $transaction->instrument_last_four,
-                'kind' => $transaction->kind->value,
-                'transfer_purpose' => $transaction->transfer_purpose?->value,
-                'compatible_classifications' => array_values(array_map(
-                    fn (StatementMovementClassification $classification): string => $classification->value,
-                    array_filter(
-                        StatementMovementClassification::cases(),
-                        fn (StatementMovementClassification $classification): bool => $classification->isCompatibleWith(
-                            $transaction->kind,
-                            $transaction->transfer_purpose,
-                        ),
-                    ),
-                )),
+                ...$this->candidate($transaction),
                 'date_difference_days' => (int) $dateDifference,
                 'evidence' => [
                     'amount' => $amountMatches,
@@ -260,6 +246,33 @@ final class StatementMovementMatcher
                 ? StatementMovementReviewReason::MultipleMatches
                 : StatementMovementReviewReason::LowConfidence,
         );
+    }
+
+    /** @return array{id: int, occurred_on: string, amount_minor: string, currency: string, direction: string, description: string, instrument_label: string|null, instrument_last_four: string|null, kind: string, transfer_purpose: string|null, compatible_classifications: list<string>} */
+    private function candidate(Transaction $transaction): array
+    {
+        return [
+            'id' => $transaction->id,
+            'occurred_on' => $transaction->occurred_on->toDateString(),
+            'amount_minor' => (string) $transaction->amount_minor,
+            'currency' => $transaction->currency->value,
+            'direction' => $transaction->direction->value,
+            'description' => $transaction->description,
+            'instrument_label' => $transaction->instrument_label,
+            'instrument_last_four' => $transaction->instrument_last_four,
+            'kind' => $transaction->kind->value,
+            'transfer_purpose' => $transaction->transfer_purpose?->value,
+            'compatible_classifications' => array_values(array_map(
+                fn (StatementMovementClassification $classification): string => $classification->value,
+                array_filter(
+                    StatementMovementClassification::cases(),
+                    fn (StatementMovementClassification $classification): bool => $classification->isCompatibleWith(
+                        $transaction->kind,
+                        $transaction->transfer_purpose,
+                    ),
+                ),
+            )),
+        ];
     }
 
     private function descriptionsResemble(?string $leftKey, ?string $rightKey): bool

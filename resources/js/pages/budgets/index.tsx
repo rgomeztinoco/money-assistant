@@ -36,6 +36,7 @@ export type BudgetAmounts = {
 };
 
 export type CategoryReport = BudgetAmounts & {
+    uncovered_minor?: string | null;
     category: { id: number; path: string };
     history: {
         period: ReportingPeriod;
@@ -108,7 +109,7 @@ export default function Budgets({
     const filtered = overOnly && over.length > 0;
     const visible = filtered ? over : budgets;
     const categoriesWithActivity = unbudgeted.filter(
-        (row) => row.daily.length > 0,
+        (row) => row.uncovered_minor != null,
     );
     const withoutLimits = filtered
         ? []

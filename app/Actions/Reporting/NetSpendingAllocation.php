@@ -30,7 +30,7 @@ final class NetSpendingAllocation
      * @param  Collection<int, Category>  $categoriesById
      * @return array<int|string, ExactInteger>
      */
-    public function byCategory(Transaction $transaction, Collection $categoriesById): array
+    public function byCategory(Transaction $transaction, Collection $categoriesById, bool $rollUp = true): array
     {
         $allocations = [];
         if (! $transaction->hasSpendingContribution()) {
@@ -44,6 +44,7 @@ final class NetSpendingAllocation
                 categoryId: $transaction->category_id,
                 amount: $transaction->netSpendingAmount(),
                 categoriesById: $categoriesById,
+                rollUp: $rollUp,
             );
 
             return $allocations;
@@ -55,6 +56,7 @@ final class NetSpendingAllocation
                 categoryId: $lineItem->category_id,
                 amount: $transaction->kind->netSpendingAmount($lineItem->line_total_minor),
                 categoriesById: $categoriesById,
+                rollUp: $rollUp,
             );
         }
 
@@ -70,6 +72,7 @@ final class NetSpendingAllocation
         ?int $categoryId,
         ExactInteger $amount,
         Collection $categoriesById,
+        bool $rollUp,
     ): void {
         $category = $categoryId === null ? null : $categoriesById->get($categoryId);
 
@@ -83,7 +86,7 @@ final class NetSpendingAllocation
         $allocations[$category->id] = ($allocations[$category->id] ?? ExactInteger::from(0))
             ->add($amount);
 
-        if ($category->parent_id !== null) {
+        if ($rollUp && $category->parent_id !== null) {
             $allocations[$category->parent_id] = ($allocations[$category->parent_id] ?? ExactInteger::from(0))
                 ->add($amount);
         }

@@ -86,6 +86,7 @@ type MovementEditorProps = {
     movement: ConfirmationMovement;
     movementIndex: number;
     sourceMovement: StatementPreviewMovement;
+    transfers: StatementMatchCandidate[];
     claimedTransactionIds: Set<number>;
     updateMovement: (
         movementIndex: number,
@@ -245,20 +246,30 @@ function dateDifferenceDays(left: string, right: string): number {
     );
 }
 
-function candidateSupportsMovement(
+function matchesDetails(
     candidate: StatementMatchCandidate,
     movement: ConfirmationMovement,
     sourceMovement: StatementPreviewMovement,
 ): boolean {
     return (
-        candidate.compatible_classifications.includes(
-            movement.classification,
-        ) &&
         candidate.amount_minor === movement.amount_minor &&
         candidate.currency === movement.currency &&
         (candidate.direction === sourceMovement.direction ||
             movement.classification === 'card_payment') &&
         dateDifferenceDays(candidate.occurred_on, movement.occurred_on) <= 3
+    );
+}
+
+function transferCandidates(
+    transfers: StatementMatchCandidate[],
+    movement: ConfirmationMovement,
+    source: StatementPreviewMovement,
+) {
+    return transfers.filter(
+        (candidate) =>
+            matchesDetails(candidate, movement, source) &&
+            (candidate.direction === source.direction ||
+                candidate.transfer_purpose === 'card_payment'),
     );
 }
 
@@ -287,6 +298,7 @@ function MovementEditor({
     movement,
     movementIndex,
     sourceMovement,
+    transfers,
     claimedTransactionIds,
     updateMovement,
     movementError,
@@ -306,10 +318,25 @@ function MovementEditor({
     const DirectionIcon = isMoneyIn ? ArrowDownLeft : ArrowUpRight;
     const classificationError = movementError(movementIndex, 'classification');
     const resolutionError = movementError(movementIndex, 'resolution');
-    const compatibleCandidates = sourceMovement.match.candidates.filter(
-        (candidate) =>
-            candidateSupportsMovement(candidate, movement, sourceMovement),
+    const possibleTransfers = transferCandidates(
+        transfers,
+        movement,
+        sourceMovement,
     );
+    const compatibleCandidates = [
+        ...sourceMovement.match.candidates.filter(
+            (candidate) =>
+                candidate.kind !== 'transfer' &&
+                candidate.compatible_classifications.includes(
+                    movement.classification,
+                ) &&
+                matchesDetails(candidate, movement, sourceMovement),
+        ),
+        ...possibleTransfers,
+    ];
+    const hasCandidates =
+        sourceMovement.match.candidates.length > 0 ||
+        possibleTransfers.length > 0;
     const invalidateMatch = (
         changedFields: Partial<ConfirmationMovement>,
     ): ConfirmationMovement => ({
@@ -442,8 +469,7 @@ function MovementEditor({
                                               transaction_id: null,
                                               owner_confirmed_match: false,
                                           }
-                                        : sourceMovement.match.candidates
-                                                .length > 0
+                                        : hasCandidates
                                           ? {
                                                 resolution: 'needs_resolution',
                                                 transaction_id: null,
@@ -472,9 +498,15 @@ function MovementEditor({
                     />
                 </TableCell>
                 <TableCell className="min-w-64 whitespace-normal">
-                    {sourceMovement.match.candidates.length > 0 &&
-                    !needsClassification ? (
+                    {hasCandidates && !needsClassification ? (
                         <div className="grid gap-1">
+                            {needsMatchDecision &&
+                                possibleTransfers.length > 0 && (
+                                    <span className="type-meta">
+                                        Possible recorded transfer ·{' '}
+                                        {candidateLabel(possibleTransfers[0])}
+                                    </span>
+                                )}
                             <Label
                                 htmlFor={`movement-${movementIndex}-resolution`}
                                 className="sr-only"
@@ -500,8 +532,20 @@ function MovementEditor({
                                     }
 
                                     if (selection.startsWith('link:')) {
+                                        const candidate =
+                                            compatibleCandidates.find(
+                                                (item) =>
+                                                    item.id ===
+                                                    Number(selection.slice(5)),
+                                            );
+
                                         updateMovement(movementIndex, {
                                             ...movement,
+                                            classification:
+                                                candidate?.kind === 'transfer'
+                                                    ? candidate
+                                                          .compatible_classifications[0]
+                                                    : movement.classification,
                                             resolution: 'link',
                                             transaction_id: Number(
                                                 selection.slice(5),
@@ -518,7 +562,18 @@ function MovementEditor({
                                     ...compatibleCandidates.map(
                                         (candidate) => ({
                                             value: `link:${candidate.id}`,
-                                            label: candidateLabel(candidate),
+                                            label:
+                                                candidate.kind === 'transfer'
+                                                    ? 'Use ' +
+                                                      (statementMovementClassificationOptions.find(
+                                                          (o) =>
+                                                              o.value ===
+                                                              candidate
+                                                                  .compatible_classifications[0],
+                                                      )?.label ?? 'transfer') +
+                                                      ' · ' +
+                                                      candidateLabel(candidate)
+                                                    : candidateLabel(candidate),
                                             disabled:
                                                 claimedTransactionIds.has(
                                                     candidate.id,
@@ -780,6 +835,26 @@ export default function CreateStatementImport() {
         movementIndex: number,
         updatedMovement: ConfirmationMovement,
     ): void {
+        const source = preview?.movements[movementIndex];
+        const previous = confirmation.data.movements[movementIndex];
+
+        if (
+            source &&
+            preview &&
+            updatedMovement.resolution === 'create' &&
+            (previous.amount_minor !== updatedMovement.amount_minor ||
+                previous.currency !== updatedMovement.currency ||
+                previous.occurred_on !== updatedMovement.occurred_on ||
+                previous.classification !== updatedMovement.classification) &&
+            transferCandidates(preview.transfers, updatedMovement, source)
+                .length > 0
+        ) {
+            updatedMovement = {
+                ...updatedMovement,
+                resolution: 'needs_resolution',
+            };
+        }
+
         confirmation.clearErrors();
         confirmation.setData(
             'movements',
@@ -840,7 +915,7 @@ export default function CreateStatementImport() {
                     </Button>
                 </div>
 
-                <div className="grid min-h-0 gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] lg:items-stretch">
+                <div className="grid min-h-0 gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] lg:items-stretch 2xl:grid-cols-[minmax(26rem,0.85fr)_minmax(0,1.8fr)]">
                     <div
                         className="min-w-0"
                         data-test="statement-import-overview"
@@ -1211,7 +1286,7 @@ export default function CreateStatementImport() {
                                     className="min-w-0 p-0 lg:min-h-0 lg:flex-1 lg:[&>[data-slot=table-container]]:h-full lg:[&>[data-slot=table-container]]:overflow-auto"
                                     data-test="statement-movements"
                                 >
-                                    <Table className="min-w-[64rem]">
+                                    <Table className="min-w-[56rem]">
                                         <TableHeader className="sticky top-0 z-10 bg-card">
                                             <TableRow className="hover:bg-transparent">
                                                 <TableHead className="w-14 px-6">
@@ -1238,6 +1313,9 @@ export default function CreateStatementImport() {
                                             {confirmation.data.movements.map(
                                                 (movement, movementIndex) => (
                                                     <MovementEditor
+                                                        transfers={
+                                                            preview.transfers
+                                                        }
                                                         key={
                                                             movement.source_row_id
                                                         }

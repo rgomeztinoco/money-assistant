@@ -77,25 +77,26 @@ final class ReadBudgets
         }
 
         $activeOptions = $this->taxonomy->activeOptions($owner);
-        $summaryCategoryIds = [];
-        if ($categorySchedules === []) {
-            foreach ($activeOptions as $option) {
-                if ($option['parent_id'] === null) {
-                    $summaryCategoryIds[$option['id']] = true;
-                }
-            }
-        } else {
-            foreach (array_keys($categorySchedules) as $id) {
-                if (! isset($categorySchedules[$categories[$id]->parent_id])) {
-                    $summaryCategoryIds[$id] = true;
-                }
-            }
-        }
-
+        $uncovered = [];
         foreach ($this->spending($owner, $currency, $start, $period->dateTo->min($today), $categories) as [$day, $id, $amount]) {
             $date = $day->toDateString();
+            $month = $day->format('Y-m');
+            $parentId = $categories[$id]->parent_id;
             $series[$id]->spend($date, $amount);
-            if ($day >= $period->dateFrom && isset($summaryCategoryIds[$id])) {
+            if ($parentId !== null) {
+                $series[$parentId]->spend($date, $amount);
+            }
+            if ($day < $period->dateFrom) {
+                continue;
+            }
+            $limited = isset($categorySchedules[$id][$month]);
+            if (! $limited) {
+                $uncovered[$id] = ($uncovered[$id] ?? ExactInteger::from(0))->add($amount);
+                if ($parentId !== null) {
+                    $uncovered[$parentId] = ($uncovered[$parentId] ?? ExactInteger::from(0))->add($amount);
+                }
+            }
+            if ($limited || isset($categorySchedules[$parentId][$month]) || ($categorySchedules === [] && $categories[$parentId ?? $id]->archived_at === null)) {
                 $summary->spend($date, $amount);
             }
         }
@@ -118,6 +119,7 @@ final class ReadBudgets
             if (! isset($categorySchedules[$id])) {
                 $options[] = $option;
                 $unbudgeted[] = [
+                    'uncovered_minor' => isset($uncovered[$id]) ? $uncovered[$id]->value() : null,
                     'category' => ['id' => $id, 'path' => $option['path'], 'group' => $groups[$id], 'override' => $categories[$id]->budget_group],
                     ...$series[$id]->report($period, $today),
                     'history' => $series[$id]->history($period, $periods),
@@ -183,7 +185,7 @@ final class ReadBudgets
             ->lazyById();
 
         foreach ($transactions as $transaction) {
-            foreach ($this->netSpendingAllocation->byCategory($transaction, $categories) as $categoryId => $amount) {
+            foreach ($this->netSpendingAllocation->byCategory($transaction, $categories, rollUp: false) as $categoryId => $amount) {
                 if (is_int($categoryId) && $categories->has($categoryId)) {
                     yield [$transaction->occurred_on, $categoryId, $amount];
                 }

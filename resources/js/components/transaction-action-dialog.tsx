@@ -64,6 +64,9 @@ function MerchantRuleForm({
     onSaved: () => void;
     onCancel: () => void;
 }) {
+    const [categoryId, setCategoryId] = useState(
+        transaction.category?.id.toString() ?? '',
+    );
     const [merchant, setMerchant] = useState(transaction.description);
     const [kind, setKind] = useState(transaction.kind);
     const [currency, setCurrency] = useState(transaction.currency);
@@ -92,6 +95,8 @@ function MerchantRuleForm({
                 matches.url({
                     query: {
                         merchant,
+                        source_transaction_id: transaction.id,
+                        category_id: categoryId || undefined,
                         transaction_kind: kind || undefined,
                         currency: currency || undefined,
                     },
@@ -128,7 +133,7 @@ function MerchantRuleForm({
             controller.abort();
             window.clearTimeout(timeout);
         };
-    }, [applyExisting, merchant, kind, currency]);
+    }, [applyExisting, merchant, kind, currency, categoryId, transaction.id]);
 
     return (
         <Form
@@ -184,6 +189,10 @@ function MerchantRuleForm({
                         <Label htmlFor="action-rule-category">Category</Label>
                         <CategoryPicker
                             id="action-rule-category"
+                            onValueChange={(value) => {
+                                setCategoryId(value);
+                                invalidatePreview(merchant, applyExisting);
+                            }}
                             name="category_id"
                             options={categoryOptions}
                             defaultValue={

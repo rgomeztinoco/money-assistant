@@ -163,6 +163,7 @@ test('the owner can confirm more than 110 statement movements without losing fie
     $page = visit($this->browserApplicationUrl.'/login');
     $page->type('#email', $owner->email)->type('#password', 'password')
         ->click('[data-test="login-button"]')->assertPathIs('/')
+        ->assertPresent('[data-test="home-context-bar"]')
         ->navigate($this->browserApplicationUrl.'/statement-imports/create');
     selectPdfInBrowser($page, '#preview-statement', SyntheticPdf::fromText($statement));
 
@@ -207,6 +208,7 @@ test('BCP WARDA rows preview and confirm as Savings', function () {
         ->type('#password', 'password')
         ->click('[data-test="login-button"]')
         ->assertPathIs('/')
+        ->assertPresent('[data-test="home-context-bar"]')
         ->navigate($this->browserApplicationUrl.'/statement-imports/create');
     selectPdfInBrowser($page, '#preview-statement', $pdf);
     $page
@@ -268,6 +270,7 @@ test('an abandoned preview remains transient and is editable on a mobile viewpor
         ->type('#password', 'password')
         ->click('[data-test="login-button"]')
         ->assertPathIs('/')
+        ->assertPresent('[data-test="home-context-bar"]')
         ->navigate($this->browserApplicationUrl.'/statement-imports/create')
         ->resize(390, 844);
 
@@ -343,6 +346,7 @@ test('a statement candidate can be selected by only one movement at a time', fun
     $page = visit($this->browserApplicationUrl.'/login');
     $page->type('#email', $owner->email)->type('#password', 'password')
         ->click('[data-test="login-button"]')->assertPathIs('/')
+        ->assertPresent('[data-test="home-context-bar"]')
         ->navigate($this->browserApplicationUrl.'/statement-imports/create');
     selectPdfInBrowser($page, '#preview-statement', SyntheticPdf::fromText($statement));
 
@@ -433,3 +437,34 @@ function selectPdfInBrowser(mixed $page, string $selector, string $pdf): void
         })()
         JAVASCRIPT);
 }
+
+test('editing a purchase reruns transfer matching and requires an explicit decision', function () {
+    $owner = User::factory()->create();
+    $transfer = Transaction::factory()->for($owner, 'owner')->create([
+        'occurred_on' => '2026-02-04', 'kind' => TransactionKind::Transfer, 'transfer_purpose' => TransferPurpose::Internal,
+        'direction' => MovementDirection::Debit, 'currency' => 'USD', 'amount_minor' => 1000, 'description' => 'Transfer to savings account',
+    ]);
+    $page = visit($this->browserApplicationUrl.'/login');
+    $page->type('#email', $owner->email)->type('#password', 'password')->click('[data-test="login-button"]')
+        ->assertPresent('[data-test="home-context-bar"]')->navigate($this->browserApplicationUrl.'/statement-imports/create');
+    selectPdfInBrowser($page, '#preview-statement', SyntheticPdf::fromText((string) file_get_contents(base_path('tests/Fixtures/Statements/interbank.txt'))));
+    $page->resize(1920, 1100)->press('Upload and check')
+        ->assertSee('Possible recorded transfer')
+        ->assertSelected('#movement-3-classification', 'purchase')
+        ->assertSelected('#movement-3-resolution', '')
+        ->screenshot(filename: 'statement-transfer-review')
+        ->select('#movement-3-resolution', 'create')
+        ->click('[data-test="statement-movement-3"] button')
+        ->fill('#movement-3-amount', '1025')
+        ->assertNotPresent('#movement-3-resolution option[value="link:'.$transfer->id.'"]')
+        ->fill('#movement-3-amount', '1000')
+        ->press('Close')
+        ->assertSee('Possible recorded transfer')
+        ->assertSelected('#movement-3-resolution', '')
+        ->select('#movement-3-resolution', 'link:'.$transfer->id)
+        ->assertSelected('#movement-3-classification', 'transfer')
+        ->select('#movement-0-classification', 'transfer')
+        ->press('Confirm import')->assertScript("window.location.pathname !== '/statement-imports/create'")->assertPathBeginsWith('/statement-imports/')->assertSee('Statement Import')
+        ->assertNoJavaScriptErrors();
+    expect($transfer->refresh()->statementMovement)->not->toBeNull();
+});
