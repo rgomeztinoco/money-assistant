@@ -1130,7 +1130,7 @@ test('agent budget reads match the reporting calendar, parent rollups, proration
     $read()->assertJsonPath('result.structuredContent.today', '2026-08-31')
         ->assertJsonPath('result.structuredContent.period.anchor', '2026-08-01')
         ->assertJsonPath('result.structuredContent.scope', 'budgeted_categories')
-        ->assertJsonPath('result.structuredContent.summary', ['limit_minor' => '31000', 'actual_minor' => '4000', 'remaining_minor' => '27000'])
+        ->assertJsonPath('result.structuredContent.summary', ['limit_minor' => '31000', 'actual_minor' => '4000', 'available_minor' => '27000', 'planned_minor' => '0', 'remaining_minor' => '27000'])
         ->assertJsonCount(2, 'result.structuredContent.categories')
         ->assertJsonMissingPath('result.structuredContent.history');
     $read(['category_id' => $lunch->id])->assertJsonPath('result.structuredContent.scope', 'category')

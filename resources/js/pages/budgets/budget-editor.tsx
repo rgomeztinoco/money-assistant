@@ -26,9 +26,15 @@ import {
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { NativeSelect } from '@/components/ui/native-select';
-import { minorUnitsToCurrencyUnits } from '@/lib/format-minor-units';
+import {
+    currencyUnitsToMinorUnits,
+    formatMinorUnits,
+    minorUnitsToCurrencyUnits,
+} from '@/lib/format-minor-units';
 import { destroy, store, update } from '@/routes/budgets';
 import type { Currency } from '@/types';
+import { Commitments } from './commitments';
+import type { EditorMonths } from './commitments';
 import type { Budget } from './index';
 
 function EffectiveMonth({
@@ -65,6 +71,7 @@ function initialMonth(budget: Budget | null, month: string) {
 
 export function BudgetEditor({
     budget,
+    editorMonths,
     categoryId,
     month: defaultMonth,
     months,
@@ -73,6 +80,7 @@ export function BudgetEditor({
     onClose,
 }: {
     budget: Budget | null;
+    editorMonths: EditorMonths;
     categoryId?: number;
     month: string;
     months: string[];
@@ -82,10 +90,34 @@ export function BudgetEditor({
 }) {
     const [month, setMonth] = useState(initialMonth(budget, defaultMonth));
     const effective = budget?.monthly[month];
+    const [category, setCategory] = useState(
+        String(budget?.category.id ?? categoryId ?? ''),
+    );
+    const [draft, setDraft] = useState<string | null>(null);
+    const report = editorMonths[Number(category)]?.[month];
+    const items = report?.commitments ?? [];
+    const spent = BigInt(report?.actual_minor ?? 0);
+    const reserved = items.reduce(
+        (sum, item) =>
+            sum + (item.status === 'paid' ? 0n : BigInt(item.amount_minor)),
+        0n,
+    );
+    const committed = spent + reserved;
+    const amount =
+        draft ??
+        (effective ? minorUnitsToCurrencyUnits(effective.limit_minor) : '');
+    const limit = currencyUnitsToMinorUnits(amount);
+    const left = limit === null ? null : limit - committed;
+    const [available, setAvailable] = useState<string | null>(null);
+    function reset() {
+        setDraft(null);
+        setAvailable(null);
+    }
+    const manual = effective && effective.id > 0;
 
     return (
         <Dialog open onOpenChange={(open) => !open && onClose()}>
-            <DialogContent>
+            <DialogContent className="max-h-[90svh] overflow-y-auto">
                 <DialogHeader>
                     <DialogTitle>
                         {budget ? 'Edit budget limit' : 'Add budget limit'}
@@ -96,7 +128,7 @@ export function BudgetEditor({
                     </DialogDescription>
                 </DialogHeader>
                 <Form
-                    {...(effective ? update.form(effective.id) : store.form())}
+                    {...(manual ? update.form(effective.id) : store.form())}
                     onSuccess={onClose}
                     options={{ preserveScroll: true }}
                 >
@@ -110,10 +142,13 @@ export function BudgetEditor({
                                             : months
                                     }
                                     month={month}
-                                    onChange={setMonth}
+                                    onChange={(value) => {
+                                        setMonth(value);
+                                        reset();
+                                    }}
                                 />
                                 <InputError message={errors.month} />
-                                {budget && !effective && (
+                                {budget && !manual && (
                                     <input
                                         type="hidden"
                                         name="category_id"
@@ -135,7 +170,11 @@ export function BudgetEditor({
                                                 id="budget-category"
                                                 name="category_id"
                                                 options={options}
-                                                defaultValue={categoryId?.toString()}
+                                                value={category}
+                                                onValueChange={(value) => {
+                                                    setCategory(value);
+                                                    reset();
+                                                }}
                                                 allowEmpty={false}
                                                 allowCreate={false}
                                                 aria-invalid={
@@ -157,18 +196,82 @@ export function BudgetEditor({
                                         id="budget-amount"
                                         name="amount"
                                         inputMode="decimal"
-                                        defaultValue={
-                                            effective
-                                                ? minorUnitsToCurrencyUnits(
-                                                      effective.limit_minor,
-                                                  )
-                                                : ''
-                                        }
+                                        value={amount}
+                                        onChange={(e) => {
+                                            setDraft(e.target.value);
+                                            setAvailable(null);
+                                        }}
                                         required
                                         aria-invalid={!!errors.amount}
                                     />
                                     <InputError message={errors.amount} />
                                 </Field>
+                                {category && (
+                                    <>
+                                        <Field>
+                                            <FieldLabel htmlFor="budget-available">
+                                                Available after payments (
+                                                {currency})
+                                            </FieldLabel>
+                                            <Input
+                                                inputMode="decimal"
+                                                id="budget-available"
+                                                value={
+                                                    available ??
+                                                    (left === null
+                                                        ? ''
+                                                        : minorUnitsToCurrencyUnits(
+                                                              left.toString(),
+                                                          ))
+                                                }
+                                                onChange={(e) => {
+                                                    const value =
+                                                        e.target.value;
+                                                    setAvailable(value);
+                                                    const desired =
+                                                        currencyUnitsToMinorUnits(
+                                                            value,
+                                                        );
+                                                    setDraft(
+                                                        desired === null
+                                                            ? ''
+                                                            : minorUnitsToCurrencyUnits(
+                                                                  (
+                                                                      desired +
+                                                                      committed
+                                                                  ).toString(),
+                                                              ),
+                                                    );
+                                                }}
+                                            />
+                                            <p className="type-meta text-muted-foreground">
+                                                {formatMinorUnits(
+                                                    spent.toString(),
+                                                    currency,
+                                                )}{' '}
+                                                spent ·{' '}
+                                                {formatMinorUnits(
+                                                    reserved.toString(),
+                                                    currency,
+                                                )}{' '}
+                                                reserved
+                                            </p>
+                                            {left !== null && left < 0n && (
+                                                <p className="text-sm text-destructive">
+                                                    {formatMinorUnits(
+                                                        (-left).toString(),
+                                                        currency,
+                                                    )}{' '}
+                                                    over limit
+                                                </p>
+                                            )}
+                                        </Field>
+                                        <Commitments
+                                            items={items}
+                                            currency={currency}
+                                        />
+                                    </>
+                                )}
                             </FieldGroup>
                             <DialogFooter className="mt-4">
                                 <DialogClose asChild>
@@ -201,7 +304,11 @@ export function RemoveBudgetDialog({
     currency: Currency;
     onClose: (removed?: boolean) => void;
 }) {
-    const [month, setMonth] = useState(initialMonth(budget, defaultMonth));
+    const [month, setMonth] = useState(
+        budget.monthly[defaultMonth]?.id > 0
+            ? defaultMonth
+            : months.find((value) => budget.monthly[value]?.id > 0)!,
+    );
 
     return (
         <AlertDialog open onOpenChange={(open) => !open && onClose()}>
@@ -222,7 +329,7 @@ export function RemoveBudgetDialog({
                         <>
                             <EffectiveMonth
                                 months={months.filter(
-                                    (value) => budget.monthly[value],
+                                    (value) => budget.monthly[value]?.id > 0,
                                 )}
                                 month={month}
                                 onChange={setMonth}

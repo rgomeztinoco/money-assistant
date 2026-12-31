@@ -44,6 +44,12 @@ When your output names a domain concept (in an issue title, a refactor proposal,
 
 If the concept you need isn't in the glossary yet, that's a signal — either you're inventing language the project doesn't use (reconsider) or there's a real gap (note it for `/domain-modeling`).
 
+## Verify user-facing workflows
+
+Before recommending a workflow or telling the owner where to find a feature, trace its entry point in the current navigation or page, follow the route through any redirects, and check the destination's labels and visibility conditions. A glossary term, a historical decision or a compatibility route alone cannot establish that a screen exists. Distinguish what the code shows from what you verified in a running app.
+
+When a workflow moves or disappears, update the glossary and its navigation guidance in the same change. Mark planned behavior separately until it ships.
+
 ## Flag ADR conflicts
 
 If your output contradicts an existing ADR, surface it explicitly rather than silently overriding:

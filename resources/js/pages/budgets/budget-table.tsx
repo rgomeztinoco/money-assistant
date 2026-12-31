@@ -67,6 +67,11 @@ function BudgetRow({
                                 ? budget.category.name
                                 : budget.category.path}
                         </button>
+                        {budget.id < 0 && (
+                            <Badge variant="outline">
+                                From recurring payments
+                            </Badge>
+                        )}
                         {budget.category.archived && (
                             <Badge variant="outline">Archived</Badge>
                         )}
@@ -115,14 +120,18 @@ function BudgetRow({
                     <DropdownMenuContent align="end">
                         <DropdownMenuGroup>
                             <DropdownMenuItem onSelect={onEdit}>
-                                Edit limit
+                                {budget.id < 0 ? 'Set limit' : 'Edit limit'}
                             </DropdownMenuItem>
-                            <DropdownMenuItem
-                                variant="destructive"
-                                onSelect={onRemove}
-                            >
-                                Remove limit
-                            </DropdownMenuItem>
+                            {Object.values(budget.monthly).some(
+                                (row) => row.id > 0,
+                            ) && (
+                                <DropdownMenuItem
+                                    variant="destructive"
+                                    onSelect={onRemove}
+                                >
+                                    Remove limit
+                                </DropdownMenuItem>
+                            )}
                         </DropdownMenuGroup>
                     </DropdownMenuContent>
                 </DropdownMenu>
@@ -173,7 +182,7 @@ export function BudgetTable({
                                 starting ? 'sm:w-36' : 'hidden sm:table-cell',
                             )}
                         >
-                            Net spent
+                            Budget used
                         </TableHead>
                         {!starting && (
                             <>

@@ -43,7 +43,6 @@ export function DebtAllocationFields({
                     aria-invalid={Boolean(
                         errors.principal || errors.principal_minor,
                     )}
-                    required
                 />
                 <FieldError>
                     {errors.principal || errors.principal_minor}
@@ -62,11 +61,10 @@ export function DebtAllocationFields({
                     aria-invalid={Boolean(
                         errors.interest || errors.interest_minor,
                     )}
-                    required
                 />
                 <FieldDescription>
                     Principal plus interest must equal the full posted amount.
-                    Only interest affects spending or income.
+                    Leave both blank if the split is unknown.
                 </FieldDescription>
                 <FieldError>
                     {errors.interest || errors.interest_minor}

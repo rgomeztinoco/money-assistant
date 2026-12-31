@@ -29,7 +29,21 @@ class SaveDebtRequest extends FormRequest
     /** @return array<string, ValidationRule|array<mixed>|string> */
     public function rules(): array
     {
-        return ['name' => ['required', 'string', 'max:255', 'not_regex:/^\s*$/'],
+        return [
+            'category_id' => ['nullable', 'integer', Rule::exists('categories', 'id')->where('user_id', $this->user()->id)->whereNull('archived_at')],
+            'repayment_mode' => ['sometimes', Rule::in(['spending', 'financed'])],
+            'purchase_id' => ['nullable', 'integer'],
+            'plan_mode' => ['sometimes', Rule::in(['count', 'date', 'fixed', 'link', 'keep', 'unlink'])],
+            'plan_id' => ['required_if:plan_mode,link', 'nullable', 'integer'],
+            'installment_count' => ['required_if:plan_mode,count', 'nullable', 'integer', 'min:1', 'max:1200'],
+            'first_due_on' => ['required_if:plan_mode,count,date,fixed', 'nullable', 'date_format:Y-m-d', 'after_or_equal:opened_on'],
+            'payoff_on' => ['required_if:plan_mode,date', 'nullable', 'date_format:Y-m-d', 'after_or_equal:first_due_on'],
+            'payment_minor' => ['required_if:plan_mode,fixed', 'nullable', 'integer', 'min:1', 'max:'.PHP_INT_MAX],
+            'merchant' => ['nullable', 'string', 'max:255'],
+            'plan_type' => ['sometimes', Rule::in(['goal', 'obligation'])],
+            'payment_method' => ['sometimes', Rule::in(['direct', 'card', 'manual'])],
+            'card_label' => ['nullable', 'string', 'max:100'],
+            'name' => ['required', 'string', 'max:255', 'not_regex:/^\s*$/'],
             'counterparty' => ['required', 'string', 'max:255', 'not_regex:/^\s*$/'],
             'direction' => ['required', Rule::enum(DebtDirection::class)],
             'currency' => ['required', Rule::enum(Currency::class)],

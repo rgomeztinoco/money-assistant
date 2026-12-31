@@ -15,6 +15,24 @@ final class Schedule
         return $date->day(min($day, $date->daysInMonth));
     }
 
+    public static function lastDate(RecurringExpense $plan): ?CarbonImmutable
+    {
+        if ($plan->ends_on) {
+            return CarbonImmutable::parse($plan->ends_on);
+        }
+        if (! $plan->occurrence_count || ! $plan->first_due_on) {
+            return null;
+        }
+        $first = CarbonImmutable::parse($plan->first_due_on);
+        $offset = $plan->occurrence_count - 1;
+
+        return match ($plan->frequency) {
+            'weekly' => $first->addWeeks($offset),
+            'monthly' => $first->addMonthsNoOverflow($offset),
+            default => self::anniversary($plan->due_month_day ?? $first->format('m-d'), $first->year + $offset),
+        };
+    }
+
     public static function dates(RecurringExpense $plan, CarbonImmutable $through): \Generator
     {
         if (! $plan->first_due_on) {
@@ -27,7 +45,7 @@ final class Schedule
                 'monthly' => $first->addMonthsNoOverflow($i),
                 default => self::anniversary($plan->due_month_day ?? $first->format('m-d'), $first->year + $i),
             };
-            if ($day > $through) {
+            if ($day > $through || ($plan->ends_on && $day->toDateString() > $plan->ends_on) || ($plan->occurrence_count && $i >= $plan->occurrence_count)) {
                 break;
             }
             yield $day->toDateString();

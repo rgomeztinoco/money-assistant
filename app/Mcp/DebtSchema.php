@@ -41,7 +41,7 @@ final class DebtSchema
             'category_id' => $schema->integer()->nullable()->required(),
             'principal_minor' => $schema->string()->nullable()->required(),
             'interest_minor' => $schema->string()->pattern('^[0-9]+$')->required(),
-            'voided' => $schema->boolean()->required(),
+            'split_known' => $schema->boolean()->required(), 'voided' => $schema->boolean()->required(),
         ])->withoutAdditionalProperties();
     }
 }

@@ -19,7 +19,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsOpenWorld;
 use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
 #[Name('list_debts')]
-#[Description('Read all owner debts, current balances and settlement status, optional monthly targets and full-payment progress for the current Lima calendar month. Keep currencies and outgoing/incoming obligations separate. Amounts are exact minor-unit strings. No writes.')]
+#[Description('Read all owner debts, current balances and settlement status, monthly schedules or legacy targets and full-payment progress for the current Lima calendar month. Keep currencies and outgoing/incoming obligations separate. Amounts are exact minor-unit strings. No writes.')]
 #[IsReadOnly]
 #[IsDestructive(false)]
 #[IsIdempotent]

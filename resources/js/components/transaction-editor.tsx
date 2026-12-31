@@ -61,6 +61,7 @@ export type EditorTransaction = {
     debt_allocation?: {
         debt_id: number;
         debt_name: string;
+        split_known?: boolean;
         principal_minor: string;
         interest_minor: string;
         kind: 'funding' | 'repayment';
@@ -117,7 +118,8 @@ export function TransactionEditor({
         transaction?.debt_allocation?.debt_id.toString() ?? '',
     );
     const [principal, setPrincipal] = useState(
-        transaction
+        transaction?.debt_allocation &&
+            transaction.debt_allocation.split_known !== false
             ? minorUnitsToCurrencyUnits(
                   transaction.debt_allocation?.principal_minor ??
                       transaction.amount_minor,
@@ -125,9 +127,12 @@ export function TransactionEditor({
             : '',
     );
     const [interest, setInterest] = useState(
-        minorUnitsToCurrencyUnits(
-            transaction?.debt_allocation?.interest_minor ?? '0',
-        ),
+        transaction?.debt_allocation &&
+            transaction.debt_allocation.split_known !== false
+            ? minorUnitsToCurrencyUnits(
+                  transaction.debt_allocation.interest_minor,
+              )
+            : '',
     );
     const form = useRef<FormComponentRef>(null);
     const splitRemovalConfirmed = useRef(false);
@@ -160,11 +165,10 @@ export function TransactionEditor({
     const [amount, setAmount] = useState(
         transaction ? minorUnitsToCurrencyUnits(transaction.amount_minor) : '',
     );
-    const paidInterest =
+    const paymentCategory =
         kind === 'debt' &&
         direction === 'debit' &&
-        debtEntryKind === 'repayment' &&
-        (currencyUnitsToMinorUnits(interest) ?? 0n) > 0n;
+        debtEntryKind === 'repayment';
     const [categoryId, setCategoryId] = useState(
         transaction?.category?.id.toString() ?? '',
     );
@@ -175,7 +179,7 @@ export function TransactionEditor({
     const removesSplit =
         transaction?.split !== null &&
         transaction?.split !== undefined &&
-        (!movementSupportsCategory(kind) ||
+        (!(movementSupportsCategory(kind) || paymentCategory) ||
             (normalizedAmount(amount) !== null &&
                 normalizedAmount(amount) !==
                     normalizedAmount(
@@ -184,7 +188,7 @@ export function TransactionEditor({
     const removesCategory =
         transaction?.category !== null &&
         transaction?.category !== undefined &&
-        (!(movementSupportsCategory(kind) || paidInterest) ||
+        (!(movementSupportsCategory(kind) || paymentCategory) ||
             categoryId === '');
     const removesOriginal =
         transaction?.original_spending_id !== null &&
@@ -304,9 +308,9 @@ export function TransactionEditor({
                                         setAmount(event.currentTarget.value);
 
                                         if (
-                                            (currencyUnitsToMinorUnits(
+                                            currencyUnitsToMinorUnits(
                                                 interest,
-                                            ) ?? 0n) === 0n
+                                            ) === 0n
                                         ) {
                                             setPrincipal(
                                                 event.currentTarget.value,
@@ -414,14 +418,11 @@ export function TransactionEditor({
                                     onChange={(event) =>
                                         changeKind(event.currentTarget.value)
                                     }
-                                    options={
-                                        transaction
-                                            ? movementKindOptions
-                                            : movementKindOptions.filter(
-                                                  (option) =>
-                                                      option.value !== 'debt',
-                                              )
-                                    }
+                                    options={movementKindOptions.filter(
+                                        (option) =>
+                                            option.value !== 'debt' ||
+                                            kind === 'debt',
+                                    )}
                                 />
                                 <InputError message={errors.kind} />
                             </div>
@@ -492,11 +493,29 @@ export function TransactionEditor({
                                             principal={principal}
                                             interest={interest}
                                             onPrincipal={setPrincipal}
-                                            onInterest={setInterest}
+                                            onInterest={(value) => {
+                                                setInterest(value);
+                                                const total =
+                                                    currencyUnitsToMinorUnits(
+                                                        amount,
+                                                    );
+                                                const part =
+                                                    currencyUnitsToMinorUnits(
+                                                        value,
+                                                    );
+                                                setPrincipal(
+                                                    total !== null &&
+                                                        part !== null
+                                                        ? minorUnitsToCurrencyUnits(
+                                                              (
+                                                                  total - part
+                                                              ).toString(),
+                                                          )
+                                                        : '',
+                                                );
+                                            }}
                                             errors={errors}
-                                            allowNewCharge={
-                                                !transaction?.debt_allocation
-                                            }
+                                            allowNewCharge={false}
                                         />
                                     )}
                                     <InputError
@@ -519,7 +538,10 @@ export function TransactionEditor({
                                             id="transaction-unlink-debt"
                                             name="unlink_debt"
                                             value="1"
-                                            required
+                                            required={
+                                                transaction.kind === 'debt' ||
+                                                kind !== transaction.kind
+                                            }
                                             aria-invalid={Boolean(
                                                 errors.unlink_debt,
                                             )}
@@ -581,7 +603,8 @@ export function TransactionEditor({
                                     />
                                 </div>
                             )}
-                            {(movementSupportsCategory(kind) || paidInterest) &&
+                            {(movementSupportsCategory(kind) ||
+                                paymentCategory) &&
                                 (transaction?.split ? (
                                     <div className="grid gap-2 sm:col-span-2">
                                         <Label>Category split</Label>

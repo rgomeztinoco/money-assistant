@@ -3,12 +3,17 @@
 namespace App\Http\Controllers;
 
 use App\Actions\Categorization\ReadCategoryTaxonomy;
+use App\Actions\Debts\AdjustPaymentPlan;
 use App\Actions\Debts\ReadDebts;
 use App\Actions\Debts\SaveDebt;
 use App\Actions\Debts\SettleDebt;
+use App\DebtEntryKind;
 use App\Http\Requests\SaveDebtRequest;
 use App\Models\Debt;
+use App\Models\RecurringExpense;
+use App\Models\Transaction;
 use App\MovementDirection;
+use App\TransactionKind;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -22,21 +27,33 @@ class DebtController extends Controller
 
     public function index(Request $request): Response
     {
-        return Inertia::render('debts/index', ['debts' => $this->readDebts->handle($request->user()), 'today' => now(config('app.reporting_timezone'))->toDateString()]);
+        $purchase = $request->filled('purchase') ? Transaction::whereBelongsTo($request->user(), 'owner')->where('kind', TransactionKind::Spending)->whereNull('voided_at')->findOrFail($request->integer('purchase'), ['id', 'amount_minor', 'currency', 'description', 'occurred_on']) : null;
+        $debts = Debt::whereBelongsTo($request->user(), 'owner')->with(['entries.transaction', 'entries.cardPayment', 'plan'])->orderBy('name')->get();
+
+        return Inertia::render('debts/index', [...$this->choices($request), 'purchase' => $purchase ? ['id' => $purchase->id, 'amount_minor' => (string) $purchase->amount_minor, 'currency' => $purchase->currency->value, 'description' => $purchase->description, 'occurred_on' => $purchase->occurred_on->toDateString()] : null, 'debts' => $debts->map(fn (Debt $debt) => $this->viewData($debt)), 'today' => now(config('app.reporting_timezone'))->toDateString()]);
     }
 
     public function store(SaveDebtRequest $request): RedirectResponse
     {
-        $debt = $this->saveDebt->handle($request->user(), null, $request->debtData());
+        $debt = $this->saveDebt->handle($request->user(), null, $request->debtData(), $request->validated());
 
         return to_route('debts.show', $debt);
     }
 
     public function update(SaveDebtRequest $request, Debt $debt): RedirectResponse
     {
-        $this->saveDebt->handle($request->user(), $debt, $request->debtData());
+        $this->saveDebt->handle($request->user(), $debt, $request->debtData(), $request->validated());
 
         return redirect()->back(fallback: route('debts.show', $debt));
+    }
+
+    public function adjust(Request $request, Debt $debt, AdjustPaymentPlan $adjust): RedirectResponse
+    {
+        abort_unless($debt->user_id === $request->user()->id, 404);
+        $data = $request->validate(['strategy' => ['required', 'in:finish,reduce']]);
+        $adjust->handle($debt, $data['strategy']);
+
+        return back();
     }
 
     public function settle(Request $request, Debt $debt, SettleDebt $settleDebt): RedirectResponse
@@ -50,7 +67,20 @@ class DebtController extends Controller
     {
         abort_unless($debt->user_id === $request->user()->id, 404);
 
-        return Inertia::render('debts/show', ['category_options' => $this->readCategoryTaxonomy->activeOptions($request->user()), 'debt' => $this->readDebts->debtData($debt), 'today' => now(config('app.reporting_timezone'))->toDateString(), 'entries' => $this->readDebts->entries($debt)]);
+        return Inertia::render('debts/show', [...$this->choices($request), 'debt' => $this->viewData($debt), 'today' => now(config('app.reporting_timezone'))->toDateString(), 'entries' => $this->readDebts->entries($debt)]);
+    }
+
+    private function choices(Request $request): array
+    {
+        return ['category_options' => $this->readCategoryTaxonomy->activeOptions($request->user()), 'plan_options' => RecurringExpense::whereBelongsTo($request->user(), 'owner')->whereNull('debt_id')->whereNotNull('first_due_on')->get(['id', 'name', 'currency', 'category_id', 'first_due_on'])];
+    }
+
+    private function viewData(Debt $debt): array
+    {
+        $payments = $debt->entries->filter(fn ($entry) => $entry->kind === DebtEntryKind::Repayment && ! $entry->isVoided());
+        $interest = $payments->where('split_known', true)->reduce(fn ($sum, $entry) => bcadd($sum, (string) $entry->interest_minor), '0');
+
+        return [...$this->readDebts->debtData($debt), 'repayment_mode' => $debt->repayment_mode, 'category_id' => $debt->category_id, 'adjustment_pending' => app(AdjustPaymentPlan::class)->pending($debt), 'interest_total' => $interest, 'unknown_splits' => $payments->where('split_known', false)->count(), 'plan' => $debt->plan?->only(['id', 'name', 'plan_type', 'payment_method', 'card_label', 'first_due_on', 'occurrence_count'])];
     }
 
     public function transactions(Request $request, Debt $debt): JsonResponse

@@ -2,6 +2,7 @@
 
 namespace App\Actions\YearlyPayments;
 
+use App\Actions\RecurringExpenses\Schedule;
 use App\Currency;
 use App\ExactInteger;
 use App\Models\RecurringExpense;
@@ -31,8 +32,8 @@ final class ReadYearlyPaymentPlan
             'cushion_minor' => (string) $payment->cushion_minor,
             'target_minor' => ExactInteger::from($payment->amount_minor)->add(ExactInteger::from($payment->cushion_minor))->value(),
             'due_month_day' => $payment->due_month_day,
-            'next_due_on' => $this->nextDueOn($payment->due_month_day, $today),
-            'is_active' => $payment->is_active,
+            'next_due_on' => $this->nextScheduledDate($payment, $today),
+            'is_active' => $payment->is_active && (! Schedule::lastDate($payment) || $this->nextScheduledDate($payment, $today) !== null),
         ])->values()->all();
         $totals = ['PEN' => ExactInteger::from(0), 'USD' => ExactInteger::from(0)];
 
@@ -81,6 +82,17 @@ final class ReadYearlyPaymentPlan
                 'planning_only' => 'Planning targets do not represent money saved, bills paid, or money safe to spend today.',
             ],
         ];
+    }
+
+    private function nextScheduledDate(RecurringExpense $payment, CarbonImmutable $today): ?string
+    {
+        $date = $this->nextDueOn($payment->due_month_day, $today);
+        if ($payment->first_due_on && $date && $date < $payment->first_due_on) {
+            $date = $payment->first_due_on;
+        }
+        $last = Schedule::lastDate($payment);
+
+        return $last && $date > $last->toDateString() ? null : $date;
     }
 
     private function nextDueOn(?string $monthDay, CarbonImmutable $today): ?string

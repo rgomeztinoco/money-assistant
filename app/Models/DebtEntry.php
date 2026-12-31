@@ -22,7 +22,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property CarbonImmutable $occurred_on
  * @property string|null $reason
  */
-#[Fillable(['debt_id', 'transaction_id', 'confirmed_with_transaction_id', 'kind', 'amount_minor', 'principal_minor', 'interest_minor', 'occurred_on', 'reason'])]
+#[Fillable(['installments', 'card_payment_id', 'split_known', 'debt_id', 'transaction_id', 'confirmed_with_transaction_id', 'kind', 'amount_minor', 'principal_minor', 'interest_minor', 'occurred_on', 'reason'])]
 class DebtEntry extends Model
 {
     /** @use HasFactory<DebtEntryFactory> */
@@ -40,9 +40,19 @@ class DebtEntry extends Model
         return $this->belongsTo(Transaction::class);
     }
 
-    /** @return array<string, string> */
+    /** @return BelongsTo<Transaction, $this> */
+    public function cardPayment(): BelongsTo
+    {
+        return $this->belongsTo(Transaction::class, 'card_payment_id');
+    }
+
+    public function isVoided(): bool
+    {
+        return ($this->transaction_id && $this->transaction?->voided_at !== null) || ($this->card_payment_id && $this->cardPayment?->voided_at !== null);
+    }
+
     protected function casts(): array
     {
-        return ['kind' => DebtEntryKind::class, 'amount_minor' => 'integer', 'principal_minor' => 'integer', 'interest_minor' => 'integer', 'occurred_on' => 'immutable_date'];
+        return ['installments' => 'array', 'split_known' => 'boolean', 'kind' => DebtEntryKind::class, 'amount_minor' => 'integer', 'principal_minor' => 'integer', 'interest_minor' => 'integer', 'occurred_on' => 'immutable_date'];
     }
 }

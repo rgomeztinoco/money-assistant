@@ -5,6 +5,7 @@ use App\Models\Debt;
 use App\Models\DebtEntry;
 use App\Models\Transaction;
 use App\Models\User;
+use Carbon\CarbonImmutable;
 
 beforeEach(function () {
     config(['inertia.ssr.enabled' => false]);
@@ -142,8 +143,8 @@ test('the Transaction editor derives debt operations from the recorded money dir
     $this->actingAs($owner);
 
     $page = visit('/transactions')->resize(1280, 900);
-    $page->click('[data-test="transaction-'.$payment->id.'"]')->click('[data-slot="dropdown-menu-item"]:has-text("Edit")')
-        ->select('#transaction-kind', 'debt')->assertMissing('#transaction-direction')->assertMissing('#transaction-debt-operation')
+    $page->click('[data-test="transaction-'.$payment->id.'"]')->click('[data-slot="dropdown-menu-item"]:has-text("Record as debt payment")')
+        ->assertMissing('#transaction-direction')->assertMissing('#transaction-debt-operation')
         ->select('#transaction-debt', (string) $other->id)->assertValue('input[name="debt_entry_kind"]', $operation === 'funding' ? 'repayment' : 'funding')
         ->select('#transaction-debt', (string) $debt->id)->assertSeeIn('#transaction-debt-direction', $label)
         ->assertAttribute('#transaction-debt', 'aria-describedby', 'transaction-debt-direction')
@@ -198,20 +199,19 @@ test('the USD Transaction picker fits its trigger and stays usable inside the op
     $this->assertDatabaseHas('debt_entries', ['debt_id' => $debt->id, 'transaction_id' => $payment->id, 'kind' => 'funding', 'amount_minor' => 2500]);
 })->with(['desktop' => [1280, 900], 'mobile' => [390, 844]]);
 test('owner confirms interest on an existing payment and plans full monthly repayments', function () {
+    $this->travelTo(CarbonImmutable::parse('2026-08-16 12:00:00'));
     $owner = User::factory()->create();
     $debt = Debt::factory()->for($owner, 'owner')->create(['name' => 'Bank loan', 'counterparty' => 'Bank', 'direction' => 'owed', 'currency' => 'PEN', 'opening_balance_minor' => 100000, 'opened_on' => '2026-08-01']);
     $payment = Transaction::factory()->for($owner, 'owner')->spending()->pen()->create(['occurred_on' => '2026-08-05', 'amount_minor' => 20000, 'description' => 'Imported bank payment']);
     $this->actingAs($owner);
     $page = visit('/debts/'.$debt->id)->resize(1280, 900);
-    $page->press('Edit debt')->fill('#debt-target', '200.00')->click('[role="dialog"] button[type="submit"]')->assertMissing('[role="dialog"]')->assertSee('S/ 200.00 target')
+    $page->press('Edit debt')->select('#plan-mode', 'fixed')->fill('#first-due', '2026-08-05')->fill('#debt-payment', '200.00')->click('[role="dialog"] button[type="submit"]')->assertMissing('[role="dialog"]')->assertSee('S/ 200.00 scheduled')
         ->click('header button:has-text("Record operation")')->assertVisible('#entry-kind')->select('#entry-kind', 'interest_charge')->fill('#entry-amount', '30.00')->fill('#entry-date', '2026-08-04')->fill('#entry-detail', 'Confirmed bank interest')->screenshot(filename: 'debts-258-charge-form')->click('[role="dialog"] button[type="submit"]')->assertMissing('[role="dialog"]')->assertSee('S/ 1,030.00')->assertSee('Interest charge');
     $page->click('header button:has-text("Record operation")')->assertVisible('#entry-kind')
-        ->assertSeeIn('label[for="debt-interest-charge"]', 'Is this interest already in the recorded debt balance?')
-        ->assertSeeIn('#debt-interest-charge-description', 'The charge stays in debt history if you edit or void the payment.')
-        ->select('#debt-interest-charge', '1')->select('#entry-kind', 'funding')->select('#entry-kind', 'repayment')->assertSelected('#debt-interest-charge', '1')->screenshot(filename: 'debts-258-retained-interest-selector')->select('#debt-interest-charge', '0')->click('#entry-transaction')->click('[data-test="debt-transaction-'.$payment->id.'"]')->fill('#debt-principal', '169.99')->fill('#debt-interest', '30.00')->click('[role="dialog"] button[type="submit"]')->assertSee('Principal plus interest must equal the full posted amount.')
+        ->click('#entry-transaction')->click('[data-test="debt-transaction-'.$payment->id.'"]')->fill('#debt-interest', '30.00')->assertValue('#debt-principal', '170.00')->fill('#debt-principal', '169.99')->click('[role="dialog"] button[type="submit"]')->assertSee('Principal plus interest must equal the full posted amount.')
         ->fill('#debt-principal', '170.00')->screenshot(filename: 'debts-258-payment-form')->click('[role="dialog"] button[type="submit"]')->assertMissing('[role="dialog"]')->assertSee('S/ 830.00')->assertSee('Principal S/ 170.00')->assertSee('Interest S/ 30.00')->assertNoJavaScriptErrors()->screenshot(filename: 'debts-258-history');
     visit('/?period=custom&date_from=2026-08-01&date_to=2026-08-31')->resize(1280, 900)->assertSeeIn('[data-test="home-debt-summary"]', 'S/ 830.00')->assertNoJavaScriptErrors()->screenshot(filename: 'debts-258-home');
-    visit('/debts')->resize(1280, 900)->assertSee('Monthly target')->assertSee('S/ 200.00')->assertSee('paid this month')->assertNoJavaScriptErrors()->screenshot(filename: 'debts-258-targets-index');
+    visit('/debts')->resize(1280, 900)->assertSee('Scheduled this month')->assertSee('S/ 200.00')->assertSee('paid this month')->assertNoJavaScriptErrors()->screenshot(filename: 'debts-258-targets-index');
 });
 
 test('Breakdown labels and summarizes each debt movement by its operation', function (string $debtDirection, string $operation, string $label, string $summaryKey) {

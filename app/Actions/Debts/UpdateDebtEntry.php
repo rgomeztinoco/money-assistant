@@ -7,7 +7,6 @@ use App\DebtEntryKind;
 use App\Models\Debt;
 use App\Models\DebtEntry;
 use App\Models\User;
-use App\TransactionKind;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -42,7 +41,7 @@ class UpdateDebtEntry
             $transaction = $entry->transaction()->whereBelongsTo($owner, 'owner')->lockForUpdate()->firstOrFail();
             $this->updateTransaction->handle(
                 owner: $owner, transaction: $transaction, occurredOn: $date, amountMinor: $amount,
-                currency: $transaction->currency, kind: TransactionKind::Debt, direction: $transaction->direction,
+                currency: $transaction->currency, kind: $transaction->kind, direction: $transaction->direction,
                 description: $description ?? $transaction->description, incomeSource: null, transferPurpose: null,
                 instrumentLabel: $transaction->instrument_label, instrumentLastFour: $transaction->instrument_last_four,
                 categoryId: $categoryId, originalSpendingId: null, removeReceiptBreakdown: false,

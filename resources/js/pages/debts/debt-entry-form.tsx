@@ -1,6 +1,6 @@
 import { useForm } from '@inertiajs/react';
 import { useState } from 'react';
-import { CategoryPicker } from '@/components/category-picker';
+
 import type { CategoryPickerOption } from '@/components/category-picker';
 import { Button } from '@/components/ui/button';
 import {
@@ -24,7 +24,7 @@ import type { Debt, DebtEntry } from './types';
 
 export function DebtEntryForm({
     debt,
-    categoryOptions,
+
     today,
     entry,
     onSaved,
@@ -38,12 +38,14 @@ export function DebtEntryForm({
     const [source, setSource] = useState('existing');
     const form = useForm({
         kind: entry?.kind ?? ('repayment' as DebtEntry['kind']),
-        principal: entry
+        principal: entry?.split_known
             ? minorUnitsToCurrencyUnits(
                   entry.principal_minor ?? entry.amount_minor,
               )
             : '',
-        interest: minorUnitsToCurrencyUnits(entry?.interest_minor ?? '0'),
+        interest: entry?.split_known
+            ? minorUnitsToCurrencyUnits(entry.interest_minor)
+            : '',
         interest_is_new: false,
         category_id: entry?.category_id?.toString() ?? '',
         transaction_id: '',
@@ -220,12 +222,13 @@ export function DebtEntryForm({
                                     String(transaction.id),
                                 );
                                 form.setData(
-                                    'principal',
+                                    'amount',
                                     minorUnitsToCurrencyUnits(
                                         transaction.amount_minor,
                                     ),
                                 );
-                                form.setData('interest', '0.00');
+                                form.setData('interest', '');
+                                form.setData('principal', '');
                             }}
                         />
                         <FieldError>{form.errors.transaction_id}</FieldError>
@@ -329,40 +332,30 @@ export function DebtEntryForm({
                         onPrincipal={(value) =>
                             form.setData('principal', value)
                         }
-                        onInterest={(value) => form.setData('interest', value)}
+                        onInterest={(value) => {
+                            const total = currencyUnitsToMinorUnits(
+                                form.data.amount,
+                            );
+                            const interest = currencyUnitsToMinorUnits(value);
+                            form.setData({
+                                ...form.data,
+                                interest: value,
+                                principal:
+                                    interest !== null && total !== null
+                                        ? minorUnitsToCurrencyUnits(
+                                              (total - interest).toString(),
+                                          )
+                                        : '',
+                            });
+                        }}
                         newCharge={form.data.interest_is_new}
                         onNewCharge={(value) =>
                             form.setData('interest_is_new', value)
                         }
                         errors={form.errors}
-                        allowNewCharge={!entry}
+                        allowNewCharge={!entry && !debt.repayment_mode}
                     />
                 )}
-                {repayment &&
-                    debt.direction === 'owed' &&
-                    (currencyUnitsToMinorUnits(form.data.interest) ?? 0n) >
-                        0n && (
-                        <Field data-invalid={Boolean(form.errors.category_id)}>
-                            <FieldLabel htmlFor="entry-category-trigger">
-                                Interest Category
-                            </FieldLabel>
-                            <CategoryPicker
-                                id="entry-category"
-                                name="category_id"
-                                options={categoryOptions}
-                                value={form.data.category_id}
-                                aria-invalid={Boolean(form.errors.category_id)}
-                                onValueChange={(value) =>
-                                    form.setData('category_id', value)
-                                }
-                            />
-                            <FieldDescription>
-                                This Category applies only to the interest
-                                portion.
-                            </FieldDescription>
-                            <FieldError>{form.errors.category_id}</FieldError>
-                        </Field>
-                    )}
                 {Object.entries(form.errors)
                     .filter(
                         ([key]) =>

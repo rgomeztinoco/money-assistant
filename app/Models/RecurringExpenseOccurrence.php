@@ -5,7 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 
-#[Fillable(['recurring_expense_id', 'scheduled_on', 'rescheduled_to', 'transaction_id', 'skipped', 'manual_only'])]
+#[Fillable(['amount_minor', 'recurring_expense_id', 'scheduled_on', 'rescheduled_to', 'transaction_id', 'skipped', 'manual_only'])]
 class RecurringExpenseOccurrence extends Model
 {
     protected function casts(): array

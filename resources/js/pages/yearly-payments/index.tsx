@@ -1,3 +1,4 @@
+import { Link, router, usePage } from '@inertiajs/react';
 import { Form, Head } from '@inertiajs/react';
 import {
     CalendarDays,
@@ -15,6 +16,10 @@ import {
     XAxis,
     YAxis,
 } from 'recharts';
+import {
+    index as debtsIndex,
+    show as showDebt,
+} from '@/actions/App/Http/Controllers/DebtController';
 import { update as saveRate } from '@/actions/App/Http/Controllers/PlanningExchangeRateController';
 import { update as changeState } from '@/actions/App/Http/Controllers/YearlyPaymentStateController';
 import type { CategoryPickerOption } from '@/components/category-picker';
@@ -142,29 +147,42 @@ function PaymentList({
                                 <p className="type-meta text-muted-foreground capitalize">
                                     {payment.frequency}
                                 </p>
-                                {(!payment.category_id ||
-                                    !(
-                                        payment.first_due_on ||
-                                        payment.due_month_day
-                                    )) && (
-                                    <p className="type-meta whitespace-normal text-muted-foreground">
-                                        Add{' '}
-                                        {[
-                                            !payment.category_id
-                                                ? 'category'
-                                                : null,
-                                            !(
-                                                payment.first_due_on ||
-                                                payment.due_month_day
-                                            )
-                                                ? 'date'
-                                                : null,
-                                        ]
-                                            .filter(Boolean)
-                                            .join(' and ')}{' '}
-                                        to budget
-                                    </p>
+                                {payment.debt_id && (
+                                    <Link
+                                        className="block type-meta underline"
+                                        href={showDebt.url(payment.debt_id)}
+                                    >
+                                        {payment.adjustment_pending
+                                            ? 'Review repayment plan'
+                                            : payment.incoming
+                                              ? 'View collection plan'
+                                              : 'View debt'}
+                                    </Link>
                                 )}
+                                {!payment.incoming &&
+                                    (!payment.category_id ||
+                                        !(
+                                            payment.first_due_on ||
+                                            payment.due_month_day
+                                        )) && (
+                                        <p className="type-meta whitespace-normal text-muted-foreground">
+                                            Add{' '}
+                                            {[
+                                                !payment.category_id
+                                                    ? 'category'
+                                                    : null,
+                                                !(
+                                                    payment.first_due_on ||
+                                                    payment.due_month_day
+                                                )
+                                                    ? 'date'
+                                                    : null,
+                                            ]
+                                                .filter(Boolean)
+                                                .join(' and ')}{' '}
+                                            to budget
+                                        </p>
+                                    )}
                             </TableCell>
                             <TableCell className="text-muted-foreground">
                                 {payment.next_due_on
@@ -224,6 +242,24 @@ function PaymentList({
                                                         >
                                                             Edit
                                                         </DropdownMenuItem>
+                                                        {!payment.debt_id &&
+                                                            payment.first_due_on && (
+                                                                <DropdownMenuItem
+                                                                    onSelect={() =>
+                                                                        router.visit(
+                                                                            debtsIndex.url(
+                                                                                {
+                                                                                    query: {
+                                                                                        plan: payment.id,
+                                                                                    },
+                                                                                },
+                                                                            ),
+                                                                        )
+                                                                    }
+                                                                >
+                                                                    Link to debt
+                                                                </DropdownMenuItem>
+                                                            )}
                                                         <DropdownMenuItem
                                                             onSelect={() =>
                                                                 submit()
@@ -448,6 +484,9 @@ export default function YearlyPayments({
     const [open, setOpen] = useState(false);
     const [rateOpen, setRateOpen] = useState(false);
     const [editing, setEditing] = useState<YearlyPayment | null>(null);
+    const selectedPlan = Number(
+        new URLSearchParams(usePage().url.split('?')[1]).get('plan'),
+    );
     const combined = plan.combined_estimate;
     const planningRate = plan.planning_rate.pen_per_usd;
     const hasUsdCommitments = plan.native_targets.some(
@@ -613,7 +652,7 @@ export default function YearlyPayments({
                         </CardHeader>
                         <CardContent className="flex min-h-0 flex-1 flex-col">
                             <Tabs
-                                defaultValue="active"
+                                defaultValue={selectedPlan ? 'bills' : 'active'}
                                 className="flex min-h-0 flex-1 flex-col gap-3"
                             >
                                 <TabsList className="shrink-0">
@@ -644,7 +683,17 @@ export default function YearlyPayments({
                                     value="bills"
                                     className="min-h-0 overflow-auto"
                                 >
-                                    <Bills bills={occurrences} />
+                                    <Bills
+                                        bills={
+                                            selectedPlan
+                                                ? occurrences.filter(
+                                                      (b) =>
+                                                          b.plan_id ===
+                                                          selectedPlan,
+                                                  )
+                                                : occurrences
+                                        }
+                                    />
                                 </TabsContent>
                                 <TabsContent
                                     value="active"

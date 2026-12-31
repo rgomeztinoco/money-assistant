@@ -69,7 +69,7 @@ final class ReadHome
         $yearly = $this->readYearlyPaymentPlan->handle($owner, upcomingDays: 90);
         $upcomingEnd = $today->addDays(90);
         $bills = $this->occurrences->handle($owner, $selectedPeriod->dateTo->max($upcomingEnd));
-        $upcoming = collect($bills)->whereNull('transaction_id')->where('due_on', '<=', $upcomingEnd->toDateString());
+        $upcoming = collect($bills)->whereNotIn('status', ['paid', 'missed'])->filter(fn ($bill) => ! ($bill['incoming'] ?? false))->map(fn ($bill) => array_replace($bill, ['amount_minor' => $bill['outstanding_minor'] ?? $bill['amount_minor']]))->where('due_on', '<=', $upcomingEnd->toDateString());
         $legacy = RecurringExpense::query()->whereBelongsTo($owner, 'owner')->whereNull('first_due_on')->pluck('id');
         foreach ($yearly['upcoming_commitments'] as $payment) {
             if ($legacy->contains($payment['id'])) {

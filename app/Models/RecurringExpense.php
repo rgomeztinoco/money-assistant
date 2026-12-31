@@ -20,18 +20,24 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property string|null $due_month_day
  * @property bool $is_active
  */
-#[Fillable(['user_id', 'name', 'amount_minor', 'currency', 'cushion_minor', 'due_month_day', 'is_active', 'frequency', 'category_id', 'first_due_on', 'merchant', 'paused_on'])]
+#[Fillable(['debt_id', 'ends_on', 'occurrence_count', 'final_amount_minor', 'plan_type', 'payment_method', 'card_label', 'user_id', 'name', 'amount_minor', 'currency', 'cushion_minor', 'due_month_day', 'is_active', 'frequency', 'category_id', 'first_due_on', 'merchant', 'paused_on'])]
 class RecurringExpense extends Model
 {
     /** @use HasFactory<RecurringExpenseFactory> */
     use HasFactory;
 
-    protected $attributes = ['frequency' => 'yearly', 'first_due_on' => null, 'category_id' => null, 'merchant' => null, 'paused_on' => null];
+    protected $attributes = ['debt_id' => null, 'ends_on' => null, 'occurrence_count' => null, 'final_amount_minor' => null, 'plan_type' => 'obligation', 'payment_method' => 'direct', 'card_label' => null, 'frequency' => 'yearly', 'first_due_on' => null, 'category_id' => null, 'merchant' => null, 'paused_on' => null];
 
     /** @return BelongsTo<User, $this> */
     public function owner(): BelongsTo
     {
         return $this->belongsTo(User::class, 'user_id');
+    }
+
+    /** @return BelongsTo<Debt, $this> */
+    public function debt(): BelongsTo
+    {
+        return $this->belongsTo(Debt::class);
     }
 
     /** @return HasMany<Transaction, $this> */

@@ -13,7 +13,7 @@ Whether money moved out of an account (debit) or into an account (credit). Direc
 _Avoid_: Transaction Kind, transaction type
 
 **Transaction Kind**:
-The financial role of a Transaction: Spending, Refund or reimbursement, Income, Transfer, or Debt. It is independent from Movement Direction.
+The financial role of a Transaction. The editor offers Spending, Refund or reimbursement, Income and Transfer. Use Record as debt payment to link a movement to a Debt. Funding, collections, previously financed purchases and legacy repayments can still use the internal Debt kind.
 _Avoid_: Transaction type, financial meaning
 
 **Spending**:
@@ -41,16 +41,19 @@ An obligation between the owner and a person or institution, either owed by the 
 _Avoid_: Bank account, net worth, automatic loan schedule
 
 **DebtEntry**:
-A dated change to a Debt from additional funding, repayment or collection, an explicit interest charge, or a signed non-cash adjustment with a reason. Funding and repayments use a linked Debt Transaction for the actual posted movement. Interest charges and non-cash adjustments create no Transaction. Confirmed interest charges remain independent of payments, including charges recorded with a repayment. Movements before the opening date are already included in the baseline and cannot be applied again.
-_Avoid_: Duplicate payment, account ledger
+A dated change to a Debt. A payment against a total payable reduces that total by the full payment. Borrowing, lending and collections keep their movement direction. Adjustments and additional interest charges change the obligation without creating a Transaction. Payments before opening belong to the baseline.
 
-**Debt principal**:
-Money borrowed, lent, repaid, or collected against an obligation. It contributes neither to Net Spending nor Income. A Debt Transaction retains its full posted amount and independent Movement Direction and belongs to one Debt. Each repayment's principal and interest reconcile to its full posted amount. Paid interest contributes to Net Spending and may use a Category; received interest contributes to Income under Interest received. Full repayments made and collected are reported separately for each currency and period.
-_Avoid_: Earned Income, ordinary Spending
+**Debt payment**:
+An outgoing repayment can be Spending in the original Category or in Debt payments. It appears once in Breakdown, with the full amount in that Category. The optional principal and interest split belongs to the payment. An unknown split is distinct from confirmed zero interest. Interest received on a collection contributes to Income.
 
-**Monthly debt target**:
-An optional plan compared with full non-voided repayments during a calendar month. Targets and progress remain separate by currency and whether the owner owes or is owed. A settled debt retains its recorded target and history but adds no active monthly commitment.
-_Avoid_: Scheduled payment, accrued obligation, automatic repayment
+**Financed purchase**:
+An existing purchase paid in installments. Breakdown retains the original Spending. Budgets use the installments in place of the purchase. A confirmed share of a card payment can pay an installment while the posted movement remains a Transfer.
+
+**Recurring plan**:
+A schedule of bills or collections that can be linked to one Debt. A repayment plan uses a first due date and a payment amount, installment count or payoff date. The schedule supplies monthly progress. Legacy monthly targets remain until the owner configures a plan. A missed obligation carries forward. A missed goal leaves the next installment unchanged. Extra payments reduce the balance immediately. The owner can finish earlier, lower the remaining installments or defer the decision.
+
+**Reservation**:
+The unpaid part of a scheduled outgoing payment. An applicable Category or parent budget limit covers the reservation. Otherwise the payment supplies an automatic allocation. Payment replaces the reservation with budget consumption in the payment period. Available equals the allocation less consumption and outstanding reservations.
 
 **Transfer Purpose**:
 The reason for a Transfer: Moved to savings, Card payment, or Other transfer. It determines whether the movement contributes to Moved to Savings without changing its Movement Direction.
@@ -117,16 +120,16 @@ A Category that keeps its historical assignments and report contribution but is 
 _Avoid_: Deleted Category
 
 **Uncategorized Transaction**:
-A confirmed Spending or Refund Transaction with no owner Category or deterministic Merchant Rule match. It remains included in Net Spending, appears in the system Uncategorized reporting bucket, and waits in the Review Queue; Income and Transfers are never Uncategorized.
+A confirmed Spending or Refund Transaction with no owner Category or deterministic Merchant Rule match. It remains included in Net Spending, appears in the system Uncategorized reporting bucket, and needs attention until categorized. Income and Transfers are never Uncategorized.
 _Avoid_: Uncategorized Category
 
 **Category Assignment Provenance**:
 The visible source of a Transaction's current Category: an owner action, a linked Refund's purchase, or a specific Merchant Rule.
 _Avoid_: Classification log
 
-**Review Queue**:
-The current set of Uncategorized Transactions, Uncategorized Line Items, and flagged Transaction details that need an owner edit. It is derived from current financial state rather than maintained as a separate approval workflow, and a Transaction remains included in spending while it needs review.
-_Avoid_: Pending transactions, approval queue
+**Needs attention**:
+A Breakdown filter for Transactions with missing Categories on spending contributions or Line Items, provisional fields, or flagged Refund relationships. When any qualify, Home shows **Review Transactions** for the selected currency and period. It opens the filtered Breakdown. Transactions remain confirmed and retain their reporting effects during review. The former Review Queue page has been retired. Old bookmarks redirect to Transactions.
+_Avoid_: Review Queue, pending transactions, approval queue
 
 **Transaction Edit**:
 An owner-provided change to a current Transaction value. It takes effect immediately, and changing a flagged value clears that field's current review flag. A direct edit neither creates nor changes a Merchant Rule, and later rule changes cannot replace an owner-assigned Category without another explicit owner action.
@@ -145,5 +148,5 @@ A single purchased item or explicitly shown adjustment within a Receipt Breakdow
 _Avoid_: Sub-transaction
 
 **Unidentified Line Item**:
-An owner-confirmed, Uncategorized Line Item representing a known amount whose receipt detail is unavailable. It may reconcile a partial receipt and remains in the Review Queue; Money Assistant may not invent it from an arithmetic remainder.
+An owner-confirmed, Uncategorized Line Item representing a known amount whose receipt detail is unavailable. It may reconcile a partial receipt and makes the Transaction appear under Needs attention. Money Assistant may not invent it from an arithmetic remainder.
 _Avoid_: Balancing item, miscellaneous item

@@ -52,6 +52,7 @@ final class TransactionSchema
                 'debt_id' => $schema->integer()->required(),
                 'debt_name' => $schema->string()->required(),
                 'kind' => $schema->string()->enum(['funding', 'repayment'])->required(),
+                'split_known' => $schema->boolean(),
                 'principal_minor' => $schema->string()->pattern('^[0-9]+$')->required(),
                 'interest_minor' => $schema->string()->pattern('^[0-9]+$')->required(),
             ])->withoutAdditionalProperties()->nullable()->required(),
