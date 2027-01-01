@@ -13,13 +13,14 @@ use Carbon\CarbonImmutable;
 use Illuminate\Support\Str;
 use Throwable;
 
-/** @phpstan-import-type Candidate from StatementMovementMatch */
+/** @phpstan-import-type RecordedTransaction from StatementMovementMatch */
 final readonly class StatementImportPreview
 {
     /**
      * @param  list<StatementImportPreviewMovement>  $movements
      * @param  list<array{label: string, value: string, currency: string}>  $informationalValues
      * @param  array<string, string>  $reconciliation
+     * @param  list<RecordedTransaction>  $recordedTransactions
      */
     public function __construct(
         public FinancialStatementFormat $financialStatementFormat,
@@ -32,7 +33,7 @@ final readonly class StatementImportPreview
         public array $movements,
         public array $informationalValues,
         public array $reconciliation,
-        public array $transfers = [],
+        public array $recordedTransactions = [],
     ) {}
 
     /**
@@ -155,7 +156,7 @@ final readonly class StatementImportPreview
             'informational_values' => $this->informationalValues,
             'reconciliation' => $this->reconciliation,
             'confirmation' => $this->confirmationData(),
-            'transfers' => $this->transfers,
+            'recorded_transactions' => $this->recordedTransactions,
         ];
     }
 
@@ -360,12 +361,17 @@ final readonly class StatementImportPreview
         $transactionId = $this->positiveInteger($transactionIdInput);
         $validationField = "movements.{$movementIndex}.resolution";
 
-        if ($resolution === 'link' && $transactionId !== null && ($edit['owner_confirmed_match'] ?? false) === true
-            && $classification->transferPurpose() !== null
-            && ($occurredOn->toDateString() !== $source->occurredOn->toDateString() || $amountMinor !== $source->amountMinor || $currency !== $source->currency || $classification !== $source->classification)) {
-            $transfer = collect($this->transfers)->firstWhere('id', $transactionId);
-            if ($transfer && $transfer['transfer_purpose'] === $classification->transferPurpose()->value) {
-                $this->validateCandidateDetails($transfer, $source, $classification, $occurredOn, $amountMinor, $currency, $validationField);
+        $detailsChanged = $occurredOn->toDateString() !== $source->occurredOn->toDateString()
+            || $amountMinor !== $source->amountMinor
+            || $currency !== $source->currency
+            || $classification !== $source->classification;
+
+        if ($detailsChanged && $resolution === 'link' && $transactionId !== null
+            && ($edit['owner_confirmed_match'] ?? false) === true
+            && $match->compatibleCandidate($transactionId, $classification) === null) {
+            $candidate = collect($this->recordedTransactions)->firstWhere('id', $transactionId);
+            if ($candidate && in_array($classification->value, $candidate['compatible_classifications'], true)) {
+                $this->validateCandidateDetails($candidate, $source, $classification, $occurredOn, $amountMinor, $currency, $validationField);
 
                 return [StatementMovementResolution::Linked, $transactionId, ['owner_confirmed' => true]];
             }
@@ -405,10 +411,7 @@ final readonly class StatementImportPreview
                 );
             }
 
-            if (! $ownerConfirmedMatch && ($occurredOn->toDateString() !== $source->occurredOn->toDateString()
-                || $amountMinor !== $source->amountMinor
-                || $currency !== $source->currency
-                || $classification !== $source->classification
+            if (! $ownerConfirmedMatch && ($detailsChanged
                 || $description !== $source->description
                 || $instrumentLabel !== $this->instrumentLabel
                 || $instrumentLastFour !== $this->instrumentLastFour)) {
@@ -517,7 +520,7 @@ final readonly class StatementImportPreview
     }
 
     /**
-     * @param  Candidate  $candidate
+     * @param  RecordedTransaction  $candidate
      */
     private function validateCandidateDetails(
         array $candidate,
@@ -535,7 +538,7 @@ final readonly class StatementImportPreview
         if ($candidate['amount_minor'] === $amountMinor
             && $candidate['currency'] === $currency->value
             && $directionMatches
-            && $occurredOn->diffInDays($candidateDate) <= StatementMovementMatcher::DATE_PROXIMITY_DAYS) {
+            && $occurredOn->diffInDays($candidateDate, absolute: true) <= StatementMovementMatcher::DATE_PROXIMITY_DAYS) {
             return;
         }
 

@@ -56,12 +56,18 @@ import {
     TooltipContent,
     TooltipTrigger,
 } from '@/components/ui/tooltip';
-import { formatDateRange, formatFullDate } from '@/lib/date-presentation';
+import { formatDateRange } from '@/lib/date-presentation';
 import { formatMinorUnits } from '@/lib/format-minor-units';
 import {
     statementMovementClassificationOptions,
     statementMovementContributesToSpending,
 } from '@/lib/statement-movement-classification';
+import {
+    candidateLabel,
+    matchHint,
+    matchingTransactions,
+} from '@/lib/statement-movement-matching';
+import { cn } from '@/lib/utils';
 import { index as statementImportsIndex } from '@/routes/statement_imports';
 import type {
     StatementConfirmationMovement,
@@ -86,7 +92,7 @@ type MovementEditorProps = {
     movement: ConfirmationMovement;
     movementIndex: number;
     sourceMovement: StatementPreviewMovement;
-    transfers: StatementMatchCandidate[];
+    recordedTransactions: StatementMatchCandidate[];
     claimedTransactionIds: Set<number>;
     updateMovement: (
         movementIndex: number,
@@ -240,45 +246,6 @@ const reviewReasonDetails = {
     { label: string; detail: string }
 >;
 
-function dateDifferenceDays(left: string, right: string): number {
-    return Math.round(
-        Math.abs(Date.parse(left) - Date.parse(right)) / 86_400_000,
-    );
-}
-
-function matchesDetails(
-    candidate: StatementMatchCandidate,
-    movement: ConfirmationMovement,
-    sourceMovement: StatementPreviewMovement,
-): boolean {
-    return (
-        candidate.amount_minor === movement.amount_minor &&
-        candidate.currency === movement.currency &&
-        (candidate.direction === sourceMovement.direction ||
-            movement.classification === 'card_payment') &&
-        dateDifferenceDays(candidate.occurred_on, movement.occurred_on) <= 3
-    );
-}
-
-function transferCandidates(
-    transfers: StatementMatchCandidate[],
-    movement: ConfirmationMovement,
-    source: StatementPreviewMovement,
-) {
-    return transfers.filter(
-        (candidate) =>
-            matchesDetails(candidate, movement, source) &&
-            (candidate.direction === source.direction ||
-                candidate.transfer_purpose === 'card_payment'),
-    );
-}
-
-function candidateLabel(candidate: StatementMatchCandidate): string {
-    const sign = candidate.direction === 'credit' ? '+' : '−';
-
-    return `#${candidate.id} · ${formatFullDate(candidate.occurred_on)} · ${sign}${formatMinorUnits(candidate.amount_minor, candidate.currency)} · ${candidate.description}`;
-}
-
 function invalidateLinkedMovements(
     movements: ConfirmationMovement[],
 ): ConfirmationMovement[] {
@@ -298,11 +265,14 @@ function MovementEditor({
     movement,
     movementIndex,
     sourceMovement,
-    transfers,
+    recordedTransactions,
     claimedTransactionIds,
     updateMovement,
     movementError,
 }: MovementEditorProps) {
+    const [unlinkedClassification, setUnlinkedClassification] = useState(
+        sourceMovement.parsed_classification,
+    );
     const classificationOptions = statementMovementClassificationOptions.filter(
         (option) =>
             option.value !== 'not_a_movement' || sourceMovement.can_be_excluded,
@@ -318,37 +288,95 @@ function MovementEditor({
     const DirectionIcon = isMoneyIn ? ArrowDownLeft : ArrowUpRight;
     const classificationError = movementError(movementIndex, 'classification');
     const resolutionError = movementError(movementIndex, 'resolution');
-    const possibleTransfers = transferCandidates(
-        transfers,
+    const candidates = matchingTransactions(
+        recordedTransactions,
         movement,
         sourceMovement,
     );
-    const compatibleCandidates = [
-        ...sourceMovement.match.candidates.filter(
-            (candidate) =>
-                candidate.kind !== 'transfer' &&
-                candidate.compatible_classifications.includes(
-                    movement.classification,
-                ) &&
-                matchesDetails(candidate, movement, sourceMovement),
-        ),
-        ...possibleTransfers,
-    ];
     const hasCandidates =
-        sourceMovement.match.candidates.length > 0 ||
-        possibleTransfers.length > 0;
+        sourceMovement.match.candidates.length > 0 || candidates.length > 0;
+    const hint = needsMatchDecision
+        ? matchHint(
+              candidates.filter(
+                  (candidate) => !claimedTransactionIds.has(candidate.id),
+              ),
+          )
+        : '';
     const invalidateMatch = (
         changedFields: Partial<ConfirmationMovement>,
-    ): ConfirmationMovement => ({
-        ...movement,
-        ...changedFields,
-        resolution:
-            sourceMovement.match.candidates.length > 0
-                ? 'needs_resolution'
-                : 'create',
-        transaction_id: null,
-        owner_confirmed_match: false,
-    });
+    ): ConfirmationMovement => {
+        const updated = {
+            ...movement,
+            classification:
+                movement.resolution === 'link'
+                    ? unlinkedClassification
+                    : movement.classification,
+            ...changedFields,
+            resolution: 'create' as const,
+            transaction_id: null,
+            owner_confirmed_match: false,
+        };
+
+        if (updated.classification === 'not_a_movement') {
+            return { ...updated, resolution: 'exclude' };
+        }
+
+        const updatedCandidates = matchingTransactions(
+            recordedTransactions,
+            updated,
+            sourceMovement,
+        );
+
+        if (
+            changedFields.classification &&
+            movement.resolution === 'create' &&
+            needsClassification &&
+            hasCandidates &&
+            updatedCandidates.length === candidates.length &&
+            updated.classification !== 'debt'
+        ) {
+            return updated;
+        }
+
+        return sourceMovement.match.candidates.length > 0 ||
+            updatedCandidates.length > 0
+            ? { ...updated, resolution: 'needs_resolution' }
+            : updated;
+    };
+
+    function chooseMatch(selection: string): void {
+        if (selection === 'create') {
+            updateMovement(movementIndex, {
+                ...movement,
+                classification: unlinkedClassification,
+                resolution: 'create',
+                transaction_id: null,
+                owner_confirmed_match: false,
+            });
+
+            return;
+        }
+
+        const candidate = candidates.find(
+            (item) => selection === `link:${item.id}`,
+        );
+
+        if (!candidate) {
+            return;
+        }
+
+        const compatible = candidate.compatible_classifications;
+        updateMovement(movementIndex, {
+            ...movement,
+            classification: compatible.includes(movement.classification)
+                ? movement.classification
+                : compatible[0],
+            resolution: 'link',
+            transaction_id: candidate.id,
+            owner_confirmed_match: true,
+        });
+    }
+
     const matchSelection =
         movement.resolution === 'link' && movement.transaction_id !== null
             ? `link:${movement.transaction_id}`
@@ -443,7 +471,12 @@ function MovementEditor({
                         movement.currency,
                     )}
                 </TableCell>
-                <TableCell className="min-w-52 whitespace-normal">
+                <TableCell
+                    className={cn(
+                        'min-w-52 whitespace-normal',
+                        hint && 'align-top',
+                    )}
+                >
                     <Label
                         htmlFor={`movement-${movementIndex}-classification`}
                         className="sr-only"
@@ -460,27 +493,17 @@ function MovementEditor({
                             );
 
                             if (classification !== null) {
-                                updateMovement(movementIndex, {
-                                    ...movement,
-                                    classification,
-                                    ...(classification === 'not_a_movement'
-                                        ? {
-                                              resolution: 'exclude',
-                                              transaction_id: null,
-                                              owner_confirmed_match: false,
-                                          }
-                                        : hasCandidates
-                                          ? {
-                                                resolution: 'needs_resolution',
-                                                transaction_id: null,
-                                                owner_confirmed_match: false,
-                                            }
-                                          : {
-                                                resolution: 'create',
-                                                transaction_id: null,
-                                                owner_confirmed_match: false,
-                                            }),
-                                });
+                                if (
+                                    classification !== 'debt' &&
+                                    classification !== 'not_a_movement'
+                                ) {
+                                    setUnlinkedClassification(classification);
+                                }
+
+                                updateMovement(
+                                    movementIndex,
+                                    invalidateMatch({ classification }),
+                                );
                             }
                         }}
                         options={classificationOptions}
@@ -497,16 +520,15 @@ function MovementEditor({
                         className="mt-1"
                     />
                 </TableCell>
-                <TableCell className="min-w-64 whitespace-normal">
-                    {hasCandidates && !needsClassification ? (
-                        <div className="grid gap-1">
-                            {needsMatchDecision &&
-                                possibleTransfers.length > 0 && (
-                                    <span className="type-meta">
-                                        Possible recorded transfer ·{' '}
-                                        {candidateLabel(possibleTransfers[0])}
-                                    </span>
-                                )}
+                <TableCell
+                    className={cn(
+                        'max-w-80 min-w-64 whitespace-normal',
+                        hint && 'align-top',
+                    )}
+                >
+                    {hasCandidates &&
+                    movement.classification !== 'not_a_movement' ? (
+                        <div className="grid grid-cols-1 gap-1">
                             <Label
                                 htmlFor={`movement-${movementIndex}-resolution`}
                                 className="sr-only"
@@ -516,72 +538,30 @@ function MovementEditor({
                             <NativeSelect
                                 id={`movement-${movementIndex}-resolution`}
                                 aria-label={`Match decision for ${movement.description}`}
+                                className="min-w-0"
                                 value={matchSelection}
-                                onChange={(event) => {
-                                    const selection = event.currentTarget.value;
-
-                                    if (selection === 'create') {
-                                        updateMovement(movementIndex, {
-                                            ...movement,
-                                            resolution: 'create',
-                                            transaction_id: null,
-                                            owner_confirmed_match: false,
-                                        });
-
-                                        return;
-                                    }
-
-                                    if (selection.startsWith('link:')) {
-                                        const candidate =
-                                            compatibleCandidates.find(
-                                                (item) =>
-                                                    item.id ===
-                                                    Number(selection.slice(5)),
-                                            );
-
-                                        updateMovement(movementIndex, {
-                                            ...movement,
-                                            classification:
-                                                candidate?.kind === 'transfer'
-                                                    ? candidate
-                                                          .compatible_classifications[0]
-                                                    : movement.classification,
-                                            resolution: 'link',
-                                            transaction_id: Number(
-                                                selection.slice(5),
-                                            ),
-                                            owner_confirmed_match: true,
-                                        });
-                                    }
-                                }}
+                                onChange={(event) =>
+                                    chooseMatch(event.currentTarget.value)
+                                }
                                 options={[
                                     {
                                         value: '',
                                         label: 'Choose a match',
+                                        disabled: true,
                                     },
-                                    ...compatibleCandidates.map(
-                                        (candidate) => ({
-                                            value: `link:${candidate.id}`,
-                                            label:
-                                                candidate.kind === 'transfer'
-                                                    ? 'Use ' +
-                                                      (statementMovementClassificationOptions.find(
-                                                          (o) =>
-                                                              o.value ===
-                                                              candidate
-                                                                  .compatible_classifications[0],
-                                                      )?.label ?? 'transfer') +
-                                                      ' · ' +
-                                                      candidateLabel(candidate)
-                                                    : candidateLabel(candidate),
-                                            disabled:
-                                                claimedTransactionIds.has(
-                                                    candidate.id,
-                                                ) &&
-                                                candidate.id !==
-                                                    movement.transaction_id,
-                                        }),
-                                    ),
+                                    ...candidates.map((candidate) => ({
+                                        value: `link:${candidate.id}`,
+                                        label: candidateLabel(
+                                            candidate,
+                                            candidates,
+                                        ),
+                                        disabled:
+                                            claimedTransactionIds.has(
+                                                candidate.id,
+                                            ) &&
+                                            candidate.id !==
+                                                movement.transaction_id,
+                                    })),
                                     {
                                         value: 'create',
                                         label: 'Add as new Transaction',
@@ -591,9 +571,19 @@ function MovementEditor({
                                 aria-describedby={
                                     resolutionError
                                         ? `movement-${movementIndex}-resolution-error`
-                                        : undefined
+                                        : hint
+                                          ? `movement-${movementIndex}-hint`
+                                          : undefined
                                 }
                             />
+                            {hint && (
+                                <small
+                                    id={`movement-${movementIndex}-hint`}
+                                    className="type-meta"
+                                >
+                                    {hint}
+                                </small>
+                            )}
                             <InputError
                                 id={`movement-${movementIndex}-resolution-error`}
                                 message={resolutionError}
@@ -605,7 +595,12 @@ function MovementEditor({
                         </span>
                     )}
                 </TableCell>
-                <TableCell className="pr-6 text-right">
+                <TableCell
+                    className={cn(
+                        'pr-6 text-right',
+                        hint && 'pt-2.5 align-top',
+                    )}
+                >
                     <DialogTrigger asChild>
                         <Button type="button" variant="outline" size="sm">
                             <PencilLine /> Edit
@@ -779,15 +774,13 @@ export default function CreateStatementImport() {
     const [selectedStatement, setSelectedStatement] = useState<File | null>(
         null,
     );
-    const unresolvedMovementIndexes = confirmation.data.movements
-        .map((movement, movementIndex) => ({ movement, movementIndex }))
-        .filter(
-            ({ movement }) =>
-                movement.classification === 'needs_classification' ||
-                movement.resolution === 'needs_resolution',
-        )
-        .map(({ movementIndex }) => movementIndex);
-    const unresolvedCount = unresolvedMovementIndexes.length;
+    const resolvedMovements = confirmation.data.movements.filter(
+        (movement) =>
+            movement.classification !== 'needs_classification' &&
+            movement.resolution !== 'needs_resolution',
+    );
+    const unresolvedCount =
+        confirmation.data.movements.length - resolvedMovements.length;
     const claimedTransactionIds = new Set(
         confirmation.data.movements
             .filter(
@@ -796,14 +789,11 @@ export default function CreateStatementImport() {
             )
             .map((row) => row.transaction_id!),
     );
-    const spendingMovementCount = confirmation.data.movements.filter(
-        (movement) =>
-            statementMovementContributesToSpending(movement.classification),
+    const spendingMovementCount = resolvedMovements.filter((movement) =>
+        statementMovementContributesToSpending(movement.classification),
     ).length;
     const outsideNetSpendingCount =
-        confirmation.data.movements.length -
-        spendingMovementCount -
-        unresolvedCount;
+        resolvedMovements.length - spendingMovementCount;
     function requestPreview(event: React.FormEvent<HTMLFormElement>): void {
         event.preventDefault();
 
@@ -835,26 +825,6 @@ export default function CreateStatementImport() {
         movementIndex: number,
         updatedMovement: ConfirmationMovement,
     ): void {
-        const source = preview?.movements[movementIndex];
-        const previous = confirmation.data.movements[movementIndex];
-
-        if (
-            source &&
-            preview &&
-            updatedMovement.resolution === 'create' &&
-            (previous.amount_minor !== updatedMovement.amount_minor ||
-                previous.currency !== updatedMovement.currency ||
-                previous.occurred_on !== updatedMovement.occurred_on ||
-                previous.classification !== updatedMovement.classification) &&
-            transferCandidates(preview.transfers, updatedMovement, source)
-                .length > 0
-        ) {
-            updatedMovement = {
-                ...updatedMovement,
-                resolution: 'needs_resolution',
-            };
-        }
-
         confirmation.clearErrors();
         confirmation.setData(
             'movements',
@@ -1313,8 +1283,8 @@ export default function CreateStatementImport() {
                                             {confirmation.data.movements.map(
                                                 (movement, movementIndex) => (
                                                     <MovementEditor
-                                                        transfers={
-                                                            preview.transfers
+                                                        recordedTransactions={
+                                                            preview.recorded_transactions
                                                         }
                                                         key={
                                                             movement.source_row_id

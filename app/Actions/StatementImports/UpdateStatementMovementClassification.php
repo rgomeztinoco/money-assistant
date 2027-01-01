@@ -42,7 +42,9 @@ class UpdateStatementMovementClassification
                 throw $this->invalid('Choose a classification for this Statement Movement.');
             }
 
-            if (($transactionKind === TransactionKind::Debt) !== $transaction->debtEntry()->exists()) {
+            $hasDebtEntry = $transaction->debtEntry()->exists();
+            if (($hasDebtEntry && $transactionKind !== $transaction->kind)
+                || (! $hasDebtEntry && $transactionKind === TransactionKind::Debt)) {
                 throw $this->invalid('Open this Transaction to explicitly allocate or unlink its debt before changing the classification.');
             }
 
