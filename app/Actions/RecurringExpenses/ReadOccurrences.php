@@ -15,49 +15,43 @@ final class ReadOccurrences
 {
     public function __construct(private MerchantNormalizer $normalizer, private DebtInstallments $installments, private MatchInstallments $matcher) {}
 
-    public function preserveMatches(User $owner, RecurringExpense $payment): void
-    {
-        if ($payment->debt_id) {
-            return;
-        }
-        $today = CarbonImmutable::now(config('app.reporting_timezone'));
-        foreach ($this->handle($owner, $today) as $bill) {
-            if ($bill['plan_id'] === $payment->id && $bill['transaction_id']) {
-                RecurringExpenseOccurrence::query()->updateOrCreate([
-                    'recurring_expense_id' => $payment->id,
-                    'scheduled_on' => $bill['scheduled_on'],
-                ], ['transaction_id' => $bill['transaction_id']]);
-            }
-        }
-    }
-
     public function handle(User $owner, CarbonImmutable $through, bool $withChoices = false): array
     {
-        $plans = RecurringExpense::query()->whereBelongsTo($owner, 'owner')->whereNotNull('first_due_on')->with(['debt.entries.transaction', 'debt.entries.cardPayment'])->get();
+        $plans = RecurringExpense::query()->whereBelongsTo($owner, 'owner')
+            ->with(['debt.entries.transaction', 'debt.entries.cardPayment'])->get();
         if ($plans->isEmpty()) {
             return [];
         }
         $today = now(config('app.reporting_timezone'))->toDateString();
         $decisions = RecurringExpenseOccurrence::query()->whereIn('recurring_expense_id', $plans->modelKeys())->get()->groupBy('recurring_expense_id');
+        $lookahead = $through->addDays(2 * Schedule::MATCH_WINDOW_DAYS)->toDateString();
         $bills = [];
         $debtBills = [];
+        $includeCandidates = $withChoices || $plans->contains('debt_id', null);
         foreach ($plans as $plan) {
+            $changes = $decisions->get($plan->id, collect())->keyBy('scheduled_on');
+            $history = $changes->whereNotNull('transaction_id')->keys()->all();
             if ($plan->debt_id) {
                 $rows = $this->installments->rows($plan, $through);
-                array_push($debtBills, ...($withChoices || $plans->contains('debt_id', null) ? $this->matcher->candidates($plan, $rows) : $rows));
-
-                continue;
+                array_push($debtBills, ...($includeCandidates ? $this->matcher->candidates($plan, $rows) : $rows));
+                if ($history === []) {
+                    continue;
+                }
             }
-            $changes = $decisions->get($plan->id, collect())->keyBy('scheduled_on');
-            $end = max($through->addDays(6)->toDateString(), $changes->max('scheduled_on') ?? '');
-            foreach (Schedule::dates($plan, CarbonImmutable::parse($end)) as $index => $date) {
+
+            $end = max($lookahead, $changes->max('scheduled_on') ?? '');
+            $scheduled = array_fill_keys(iterator_to_array(Schedule::dates($plan, CarbonImmutable::parse($end))), true);
+            $past = array_diff_key(array_fill_keys($history, false), $scheduled);
+            $dates = $plan->debt_id ? $past : $scheduled + $past;
+            foreach ($dates as $date => $onSchedule) {
                 $change = $changes->get($date);
                 $due = $change->rescheduled_to ?? $date;
-                if ((! $plan->is_active && ! $change?->transaction_id) || $change?->skipped || $due > $through->addDays(6)->toDateString()) {
+                $active = $onSchedule && $plan->is_active;
+                if ($change?->skipped || (! $change?->transaction_id && (! $active || $due > $lookahead))) {
                     continue;
                 }
                 $bills[] = [
-                    'active' => $plan->is_active, 'plan_id' => $plan->id, 'name' => $plan->name, 'merchant' => $plan->merchant ?? $plan->name,
+                    'active' => $active, 'plan_id' => $plan->id, 'name' => $plan->name, 'merchant' => $plan->merchant ?? $plan->name,
                     'currency' => $plan->currency->value, 'amount_minor' => (string) ($change->amount_minor ?? $plan->amount_minor),
                     'category_id' => $plan->category_id, 'scheduled_on' => $date, 'due_on' => $due,
                     'transaction_id' => $change?->transaction_id, 'manual_only' => $change->manual_only ?? false,
@@ -71,7 +65,7 @@ final class ReadOccurrences
             ->whereNotIn('id', Debt::whereBelongsTo($owner, 'owner')->whereNotNull('purchase_id')->select('purchase_id'))
             ->whereNull('voided_at')->where('occurred_on', '<=', $today)
             ->where(function ($q) use ($bills) {
-                $q->where('occurred_on', '>=', CarbonImmutable::parse(min(array_column($bills, 'due_on')))->subDays(3)->toDateString())
+                $q->where('occurred_on', '>=', CarbonImmutable::parse(min(array_column($bills, 'due_on')))->subDays(Schedule::MATCH_WINDOW_DAYS)->toDateString())
                     ->orWhereIn('id', array_filter(array_column($bills, 'transaction_id')));
             })->orderByDesc('occurred_on')->get(['id', 'description', 'currency', 'amount_minor', 'occurred_on', 'recurring_expense_id'])->keyBy('id');
         $reserved = RecurringExpenseOccurrence::query()->whereIn('transaction_id', $charges->modelKeys())->pluck('transaction_id')->flip();
@@ -93,12 +87,12 @@ final class ReadOccurrences
         }
         foreach ($bills as $i => $bill) {
             $due = CarbonImmutable::parse($bill['due_on']);
-            if ($bill['transaction_id'] && $charges->get($bill['transaction_id'])?->currency->value === $bill['currency']) {
+            if (! $bill['active'] || $charges->has($bill['transaction_id'])) {
                 continue;
             }
             $key = $this->normalizer->normalizeOrNull($bill['merchant']);
             foreach ($byMerchant[$key] ?? [] as $charge) {
-                if ($charge->currency->value !== $bill['currency'] || ($charge->recurring_expense_id && $charge->recurring_expense_id !== $bill['plan_id']) || $due->diffInDays($charge->occurred_on, absolute: true) > 3) {
+                if ($charge->currency->value !== $bill['currency'] || ($charge->recurring_expense_id && $charge->recurring_expense_id !== $bill['plan_id']) || $due->diffInDays($charge->occurred_on, absolute: true) > Schedule::MATCH_WINDOW_DAYS) {
                     continue;
                 }
                 $claims[$charge->id] = ($claims[$charge->id] ?? 0) + 1;
@@ -109,7 +103,7 @@ final class ReadOccurrences
         foreach ($bills as $i => $bill) {
             $ids = $choices[$i] ?? [];
             $id = $bill['transaction_id'];
-            if ($id && $charges->get($id)?->currency->value !== $bill['currency']) {
+            if ($id && ! $charges->has($id)) {
                 $id = null;
             }
             if (! $id && ! $bill['manual_only'] && count($ids) === 1 && $claims[$ids[0]] === 1 && (string) $charges[$ids[0]]->amount_minor === $bill['amount_minor']) {
@@ -120,6 +114,7 @@ final class ReadOccurrences
                 continue;
             }
             $bill['transaction_id'] = $paid?->id;
+            $bill['currency'] = $paid?->currency->value ?? $bill['currency'];
             $bill['paid_on'] = $paid?->occurred_on->toDateString();
             $bill['paid_minor'] = $paid ? (string) $paid->amount_minor : null;
             $bill['status'] = $paid ? 'paid' : ($bill['due_on'] < $today ? 'overdue' : 'planned');

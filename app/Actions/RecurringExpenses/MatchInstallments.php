@@ -38,7 +38,10 @@ final class MatchInstallments
             ->whereBetween('occurred_on', [max($plan->debt->opened_on->toDateString(), CarbonImmutable::parse(min(array_column($rows, 'due_on')))->subDays($window)->toDateString()), $today->toDateString()])
             ->where(fn ($q) => $q->whereDoesntHave('debtEntry')->orWhereIn('id', $detached))->whereDoesntHave('receiptBreakdown')->whereDoesntHave('linkedRefunds')
             ->whereNotIn('id', Debt::where('user_id', $plan->user_id)->whereNotNull('purchase_id')->select('purchase_id'))
-            ->whereNotIn('id', RecurringExpenseOccurrence::whereNotNull('transaction_id')->where('recurring_expense_id', '!=', $plan->id)->select('transaction_id'))
+            ->whereNotIn('id', RecurringExpenseOccurrence::whereNotNull('transaction_id')
+                ->where(fn ($q) => $q->where('recurring_expense_id', '!=', $plan->id)
+                    ->orWhereNotIn('scheduled_on', array_column($rows, 'scheduled_on')))
+                ->select('transaction_id'))
             ->where(fn ($q) => $q->whereNull('recurring_expense_id')->orWhere('recurring_expense_id', $plan->id))
             ->when($card, fn ($q) => $q->where('transfer_purpose', TransferPurpose::CardPayment))
             ->get()->filter(fn ($t) => $card ? (! $plan->card_label || $t->instrument_label === $plan->card_label) : ($merchant && $this->normalizer->normalizeOrNull($t->description) === $merchant));

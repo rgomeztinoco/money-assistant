@@ -259,3 +259,30 @@ test('monthly bills can be matched, undone and moved from the recurring expenses
         ->press('Undo match')->assertSee('Match charge')->click('li:has-text("Match charge") button:has-text("Edit date or amount")')
         ->fill('[aria-label="New due date"]', '2026-10-25')->press('Save changes')->assertDontSee('Match charge')->assertNoJavaScriptErrors();
 });
+
+test('a paid bill remains visible with Undo when the new schedule starts next month', function () {
+    $this->travelTo(CarbonImmutable::parse('2026-01-15 12:00:00', 'America/Lima'));
+    $owner = User::factory()->create();
+    RecurringExpense::factory()->for($owner, 'owner')->create([
+        'frequency' => 'monthly', 'first_due_on' => '2026-01-15', 'name' => 'Internet', 'amount_minor' => 9000,
+    ]);
+    Transaction::factory()->for($owner, 'owner')->spending()->pen()->create([
+        'occurred_on' => '2026-01-15', 'amount_minor' => 9000, 'description' => 'Internet',
+    ]);
+    $this->actingAs($owner);
+
+    visit('/yearly-payments')->resize(1360, 830)
+        ->click('[aria-label="Actions for Internet"]')
+        ->click('[role="menuitem"]:has-text("Edit")')
+        ->fill('#payment-first', '2026-02-20')
+        ->press('Save payment')
+        ->assertSee('Recurring expense updated.')
+        ->click('[role="tab"]:has-text("Bills")')
+        ->assertSee('Matched charges')
+        ->press('Undo match')
+        ->assertDontSee('Matched charges')
+        ->assertDontSee('Match charge')
+        ->assertNoJavaScriptErrors();
+
+    $this->assertDatabaseCount('transactions', 1);
+});

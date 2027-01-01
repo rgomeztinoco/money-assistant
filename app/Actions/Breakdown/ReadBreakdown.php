@@ -46,7 +46,7 @@ class ReadBreakdown
             ->select(['id', 'user_id', 'parent_id', 'name', 'archived_at'])
             ->orderByRaw('lower(name)')
             ->get();
-        $categoriesById = $categories->keyBy('id');
+        $categoriesById = $categories->keyBy('id')->all();
         $transactions = Transaction::query()
             ->whereBelongsTo($owner, 'owner')
             ->when($currencyFilter !== null, fn ($query) => $query->where('currency', $currencyFilter))
@@ -80,6 +80,9 @@ class ReadBreakdown
             ->orderByDesc('occurred_on')
             ->orderByDesc('id')
             ->get();
+        $allocations = $transactions->mapWithKeys(fn (Transaction $transaction): array => [
+            $transaction->id => $this->netSpendingAllocation->bySelection($transaction, $categoriesById),
+        ])->all();
         $categoryFilter = $filters['category'] ?? null;
         $dayFilter = $filters['day'] ?? null;
         $focusFilter = $filters['focus'] ?? null;
@@ -106,7 +109,7 @@ class ReadBreakdown
                 'source' => $this->readRecordedCoverage->handle($owner, $dateFrom, $dateTo),
             ],
             'summary' => $this->summaries($owner, $dateFrom, $dateTo),
-            'categorization' => $this->categorizationSummary($transactions, $categoriesById),
+            'categorization' => $this->categorizationSummary($transactions, $allocations),
             'filters' => [
                 'category' => $categoryFilter,
                 'day' => $dayFilter,
@@ -117,10 +120,10 @@ class ReadBreakdown
                     ? (int) $filters['selected']
                     : null,
             ],
-            'category_groups' => $this->categoryGroupsByCurrency($transactions, $categories, $categoriesById),
+            'category_groups' => $this->categoryGroupsByCurrency($transactions, $categories, $allocations),
             'category_groups_by_day' => $transactions
                 ->groupBy(fn (Transaction $transaction): string => $transaction->occurred_on->toDateString())
-                ->map(fn (Collection $dayTransactions): array => $this->categoryGroupsByCurrency($dayTransactions, $categories, $categoriesById))
+                ->map(fn (Collection $dayTransactions): array => $this->categoryGroupsByCurrency($dayTransactions, $categories, $allocations))
                 ->all(),
             'attention_transaction_ids' => $attentionIds->all(),
             'chart_granularity' => $chartGranularity,
@@ -131,7 +134,7 @@ class ReadBreakdown
                 $chartGranularity,
             ),
             'merchants' => $this->merchants($transactions),
-            'transaction_days' => $this->transactionDays($transactions, $merchantMatchCounts),
+            'transaction_days' => $this->transactionDays($transactions, $merchantMatchCounts, $allocations),
             'category_options' => $this->categoryOptions($categories),
             'income_source_options' => $this->incomeSourceOptions($owner),
             'today' => now(config('app.reporting_timezone'))->toDateString(),
@@ -150,10 +153,9 @@ class ReadBreakdown
 
     /**
      * @param  Collection<int, Transaction>  $transactions
-     * @param  Collection<int, Category>  $categoriesById
      * @return array<string, array{transaction_count: int, uncategorized_transaction_count: int, uncategorized_amount_minor: string, uncategorized_percentage: string}>
      */
-    private function categorizationSummary(Collection $transactions, Collection $categoriesById): array
+    private function categorizationSummary(Collection $transactions, array $allocations): array
     {
         $summary = [];
 
@@ -167,7 +169,7 @@ class ReadBreakdown
 
             foreach ($currencyTransactions as $transaction) {
                 $totalAmount = $totalAmount->add($this->absolute($transaction->netSpendingAmount()->value()));
-                $allocation = $this->netSpendingAllocation->byCategory($transaction, $categoriesById);
+                $allocation = $allocations[$transaction->id];
                 $uncategorizedAllocation = $allocation['uncategorized'] ?? ExactInteger::from(0);
 
                 if ($uncategorizedAllocation->compare(ExactInteger::from(0)) !== 0) {
@@ -192,10 +194,9 @@ class ReadBreakdown
     /**
      * @param  Collection<int, Transaction>  $transactions
      * @param  Collection<int, Category>  $categories
-     * @param  Collection<int, Category>  $categoriesById
      * @return list<array<string, mixed>>
      */
-    private function categoryGroups(Collection $transactions, Collection $categories, Collection $categoriesById): array
+    private function categoryGroups(Collection $transactions, Collection $categories, array $allocations): array
     {
         /** @var array<int|string, ExactInteger> $amounts */
         $amounts = [];
@@ -205,7 +206,7 @@ class ReadBreakdown
                 continue;
             }
 
-            foreach ($this->netSpendingAllocation->byCategory($transaction, $categoriesById) as $categoryKey => $amount) {
+            foreach ($allocations[$transaction->id] as $categoryKey => $amount) {
                 $amounts[$categoryKey] = ($amounts[$categoryKey] ?? ExactInteger::from(0))->add($amount);
             }
         }
@@ -228,7 +229,7 @@ class ReadBreakdown
             }
 
             $children = [];
-            $directAmount = $amount;
+            $directAmount = $amounts['direct:'.$category->id] ?? ExactInteger::from(0);
 
             foreach ($categories->where('parent_id', $category->id) as $child) {
                 $childAmount = $amounts[$child->id] ?? null;
@@ -242,7 +243,6 @@ class ReadBreakdown
                     'amount_minor' => $childAmount->value(),
                     'percentage' => $this->percentage($childAmount, $amount),
                 ];
-                $directAmount = $directAmount->subtract($childAmount);
             }
 
             $groups[] = [
@@ -277,10 +277,9 @@ class ReadBreakdown
     /**
      * @param  Collection<int, Transaction>  $transactions
      * @param  Collection<int, Category>  $categories
-     * @param  Collection<int, Category>  $categoriesById
      * @return list<array<string, mixed>>
      */
-    private function categoryGroupsByCurrency(Collection $transactions, Collection $categories, Collection $categoriesById): array
+    private function categoryGroupsByCurrency(Collection $transactions, Collection $categories, array $allocations): array
     {
         $groupsByCategory = [];
 
@@ -288,7 +287,7 @@ class ReadBreakdown
             $currencyGroups = $this->categoryGroups(
                 $transactions->where('currency', $currency),
                 $categories,
-                $categoriesById,
+                $allocations,
             );
 
             foreach ($currencyGroups as $group) {
@@ -459,11 +458,11 @@ class ReadBreakdown
      * @param  array<string, int>  $merchantMatchCounts
      * @return list<array{date: string, net_spending_minor: array<string, string>, income_minor: array<string, string>, moved_to_savings_minor: array<string, string>, transactions: list<array<string, mixed>>}>
      */
-    private function transactionDays(Collection $transactions, array $merchantMatchCounts): array
+    private function transactionDays(Collection $transactions, array $merchantMatchCounts, array $allocations): array
     {
         return array_values($transactions
             ->groupBy(fn (Transaction $transaction): string => $transaction->occurred_on->toDateString())
-            ->map(function (Collection $dayTransactions, string $date) use ($merchantMatchCounts): array {
+            ->map(function (Collection $dayTransactions, string $date) use ($merchantMatchCounts, $allocations): array {
                 $netSpending = $this->emptyCurrencyTotals();
                 $income = $this->emptyCurrencyTotals();
                 $movedToSavings = $this->emptyCurrencyTotals();
@@ -488,7 +487,7 @@ class ReadBreakdown
                     'income_minor' => $this->currencyTotalValues($income),
                     'moved_to_savings_minor' => $this->currencyTotalValues($movedToSavings),
                     'transactions' => array_values($dayTransactions
-                        ->map(fn (Transaction $transaction): array => $this->transactionData($transaction, $merchantMatchCounts))
+                        ->map(fn (Transaction $transaction): array => $this->transactionData($transaction, $merchantMatchCounts, $allocations[$transaction->id]))
                         ->all()),
                 ];
             })
@@ -496,11 +495,7 @@ class ReadBreakdown
             ->all());
     }
 
-    /**
-     * @param  array<string, int>  $merchantMatchCounts
-     * @return array<string, mixed>
-     */
-    private function transactionData(Transaction $transaction, array $merchantMatchCounts): array
+    private function transactionData(Transaction $transaction, array $merchantMatchCounts, array $allocations): array
     {
         $merchantKey = $transaction->kind->supportsCategory()
             ? $this->merchantNormalizer->normalizeOrNull($transaction->description)
@@ -508,6 +503,9 @@ class ReadBreakdown
 
         return [
             'id' => $transaction->id,
+            'category_amounts_minor' => array_map(fn (ExactInteger $amount): string => $amount->value(), $allocations),
+            'net_spending_minor' => $transaction->netSpendingAmount()->value(),
+            'income_minor' => $transaction->incomeAmount()->value(),
             'occurred_on' => $transaction->occurred_on->toDateString(),
             'amount_minor' => (string) $transaction->amount_minor,
             'currency' => $transaction->currency->value,

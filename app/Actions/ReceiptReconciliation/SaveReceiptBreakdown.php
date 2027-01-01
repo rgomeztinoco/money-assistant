@@ -2,6 +2,7 @@
 
 namespace App\Actions\ReceiptReconciliation;
 
+use App\Actions\Ledger\RefreshRefundReviews;
 use App\CurrencyAmount;
 use App\ExactInteger;
 use App\Models\Category;
@@ -14,9 +15,8 @@ use Illuminate\Validation\ValidationException;
 
 final class SaveReceiptBreakdown
 {
-    /**
-     * @param  list<array{description: string, quantity: string|null, unit_price_minor: int|null, line_total_minor: int, category_id: int|null}>  $lineItems
-     */
+    public function __construct(private RefreshRefundReviews $refundReviews) {}
+
     public function handle(User $owner, Transaction $transaction, array $lineItems): ReceiptBreakdown
     {
         return DB::transaction(function () use ($owner, $transaction, $lineItems): ReceiptBreakdown {
@@ -116,6 +116,7 @@ final class SaveReceiptBreakdown
             }
 
             $breakdown->touch();
+            $this->refundReviews->handle($owner, $currentTransaction);
 
             return $breakdown->load('lineItems.category');
         }, 3);

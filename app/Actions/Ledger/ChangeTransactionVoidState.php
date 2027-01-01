@@ -11,6 +11,8 @@ use InvalidArgumentException;
 
 class ChangeTransactionVoidState
 {
+    public function __construct(private RefreshRefundReviews $refundReviews) {}
+
     public function handle(
         User $owner,
         Transaction $transaction,
@@ -38,7 +40,9 @@ class ChangeTransactionVoidState
                 $linked->ensureNonNegativeBalance('void_state');
             }
 
-            return $currentTransaction;
+            $this->refundReviews->handle($owner, $currentTransaction);
+
+            return $currentTransaction->refresh();
         }, 3);
     }
 

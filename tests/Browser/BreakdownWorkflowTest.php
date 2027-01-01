@@ -190,11 +190,21 @@ test('Breakdown clears loaded drilldowns and restores them through browser histo
         ->assertSeeIn('[data-test="transaction-matching-count"]', '1 matching Transaction')
         ->assertPresent('[data-test="breakdown-transaction-'.$purchase->id.'"]');
 
+    $page->assertSeeIn('tr:has([data-test="breakdown-transaction-'.$purchase->id.'"])', 'S/ 40.00')
+        ->hover('[data-test="breakdown-day-'.$yesterday.'"]')
+        ->assertSeeIn('[data-test="daily-chart-tooltip"]', 'S/ 25.00')
+        ->click('[data-test="breakdown-tab-merchants"]')
+        ->assertSeeIn('[data-test="breakdown-merchant-CAFÉ, CENTRAL"]', 'S/ 25.00')
+        ->click('[data-test="breakdown-tab-categories"]');
+
     $page->script('window.__filterRequests = performance.getEntriesByType("resource").filter((entry) => entry.name.includes("/breakdown")).length');
 
     $page
         ->click('[aria-label="Remove day filter: '.$yesterday.'"]')
         ->assertSeeIn('[data-test="transaction-matching-count"]', '3 matching Transactions')
+        ->click('[data-test="breakdown-tab-merchants"]')
+        ->assertSeeIn('[data-test="breakdown-merchant-Café Central"]', 'S/ 20.00')
+        ->click('[data-test="breakdown-tab-categories"]')
         ->click('[data-test="breakdown-category-direct:'.$food->id.'"]')
         ->assertSeeIn('[data-test="transaction-matching-count"]', '1 matching Transaction')
         ->assertPresent('[data-test="breakdown-transaction-'.$direct->id.'"]');
@@ -226,6 +236,8 @@ test('Breakdown clears loaded drilldowns and restores them through browser histo
         ->assertSeeIn('[data-test="transaction-matching-count"]', '1 matching Transaction')
         ->assertPresent('[data-test="breakdown-transaction-'.$purchase->id.'"]')
         ->assertNotPresent('[data-test="breakdown-transaction-'.$income->id.'"]')
+        ->click('[data-test="breakdown-tab-merchants"]')
+        ->assertSeeIn('[data-test="breakdown-merchant-CAFÉ, CENTRAL"]', 'S/ 15.00')
         ->press('Clear filters')
         ->assertSeeIn('[data-test="transaction-matching-count"]', '5 matching Transactions')
         ->assertNoJavaScriptErrors();

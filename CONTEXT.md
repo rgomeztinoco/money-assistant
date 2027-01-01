@@ -52,6 +52,9 @@ An existing purchase paid in installments. Breakdown retains the original Spendi
 **Recurring plan**:
 A schedule of bills or collections that can be linked to one Debt. A repayment plan uses a first due date and a payment amount, installment count or payoff date. The schedule supplies monthly progress. Legacy monthly targets remain until the owner configures a plan. A missed obligation carries forward. A missed goal leaves the next installment unchanged. Extra payments reduce the balance immediately. The owner can finish earlier, lower the remaining installments or defer the decision.
 
+**Recurring bill**:
+One scheduled payment in a recurring plan. When an ordinary bill moves to a single equivalent date within three days, the match follows it. Otherwise the paid bill stays visible with Undo. Debt-linked installments keep their original scheduled dates and payment allocations.
+
 **Reservation**:
 The unpaid part of a scheduled outgoing payment. An applicable Category or parent budget limit covers the reservation. Otherwise the payment supplies an automatic allocation. Payment replaces the reservation with budget consumption in the payment period. Available equals the allocation less consumption and outstanding reservations.
 
@@ -140,7 +143,7 @@ An owner-created exact merchant-to-active-Category mapping for whole Spending or
 _Avoid_: Model training, hidden preference
 
 **Receipt Breakdown**:
-An itemized allocation attached to a Spending or Refund Transaction whose reconciled amounts replace that Transaction's own Category contribution. Saving an initial or replacement Receipt Breakdown succeeds atomically only when its signed Line Items reconcile exactly to the Transaction amount. It does not create additional Transactions or change the Transaction's amount; the retained Transaction Category is only a fallback.
+An itemized allocation attached to a Spending or Refund Transaction whose reconciled amounts replace that Transaction's own Category contribution. Saving an initial or replacement Receipt Breakdown succeeds atomically only when its signed Line Items reconcile exactly to the Transaction amount. It does not create additional Transactions or change the Transaction's amount; the retained Transaction Category is only a fallback. Filtering by Category counts only its allocated share in daily and merchant totals while the Transaction keeps its full posted amount.
 _Avoid_: Nested transactions, child transactions
 
 **Line Item**:

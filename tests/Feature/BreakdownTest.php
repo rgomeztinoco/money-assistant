@@ -585,3 +585,66 @@ test('the owner changes an Income Source inline without exposing a Spending Cate
         ->income_source->toBe(IncomeSource::IndependentWork)
         ->category_id->toBeNull();
 });
+
+test('Breakdown applies the Merchant Rule to the source and exactly the eligible preview history', function () {
+    $owner = User::factory()->create();
+    $target = Category::factory()->for($owner, 'owner')->create();
+    $old = Category::factory()->for($owner, 'owner')->create();
+    $transactions = Transaction::factory()->for($owner, 'owner')->for($old)->spending()->pen()
+        ->state(['description' => 'Central Market', 'category_assignment_provenance' => CategoryAssignmentProvenance::Owner]);
+    [$source, $eligible, $split] = $transactions->count(3)->create();
+    $unchanged = $transactions->create(['category_id' => $target->id]);
+    $voided = $transactions->create(['voided_at' => now()]);
+    ReceiptBreakdown::factory()->for($split)->create();
+
+    $this->actingAs($owner)->getJson(route('merchant_rules.matches', [
+        'merchant' => $source->description, 'category_id' => $target->id,
+        'transaction_kind' => 'spending', 'currency' => 'PEN', 'source_transaction_id' => $source->id,
+    ]))->assertOk()->assertJsonPath('count', 1)->assertJsonPath('transactions.0.id', $eligible->id);
+    $this->put(route('breakdown.transactions.classification.update', $source), [
+        'category_id' => $target->id, 'apply_to_matching' => true,
+    ])->assertSessionHasNoErrors();
+
+    $rule = MerchantRule::sole();
+    foreach ([$source, $eligible] as $changed) {
+        expect($changed->refresh()->category_id)->toBe($target->id)
+            ->and($changed->merchant_rule_id)->toBe($rule->id);
+    }
+    foreach ([$split, $voided, $unchanged] as $excluded) {
+        expect($excluded->refresh()->category_assignment_provenance)->toBe(CategoryAssignmentProvenance::Owner)
+            ->and($excluded->merchant_rule_id)->toBeNull();
+    }
+    expect($split->category_id)->toBe($old->id);
+});
+
+test('a Voided Transaction cannot start a Merchant Rule history edit', function () {
+    $owner = User::factory()->create();
+    $category = Category::factory()->for($owner, 'owner')->create();
+    $source = Transaction::factory()->for($owner, 'owner')->spending()->pen()->create(['voided_at' => now()]);
+
+    $this->actingAs($owner)->put(route('breakdown.transactions.classification.update', $source), [
+        'category_id' => $category->id, 'apply_to_matching' => true,
+    ])->assertSessionHasErrors('apply_to_matching');
+    expect(MerchantRule::query()->exists())->toBeFalse();
+});
+
+test('Breakdown keeps direct, child and Uncategorized Refund shares signed and separate', function () {
+    $owner = User::factory()->create();
+    $parent = Category::factory()->for($owner, 'owner')->create();
+    $child = Category::factory()->for($owner, 'owner')->for($parent, 'parent')->create();
+    $refund = Transaction::factory()->for($owner, 'owner')->refund()->pen()->create([
+        'occurred_on' => '2026-01-15', 'amount_minor' => 4000,
+    ]);
+    $receipt = ReceiptBreakdown::factory()->for($refund)->create();
+    foreach ([[$parent->id, 500], [$child->id, 2200], [$child->id, -200], [null, 1500]] as [$id, $amount]) {
+        LineItem::factory()->for($receipt)->create(['category_id' => $id, 'line_total_minor' => $amount]);
+    }
+
+    $this->actingAs($owner)->get('/breakdown?period=month&anchor=2026-01-15')->assertInertia(fn (Assert $page) => $page
+        ->where('transaction_days.0.transactions.0.amount_minor', '4000')
+        ->where('transaction_days.0.transactions.0.net_spending_minor', '-4000')
+        ->where('transaction_days.0.transactions.0.category_amounts_minor.'.$parent->id, '-2500')
+        ->where('transaction_days.0.transactions.0.category_amounts_minor.direct:'.$parent->id, '-500')
+        ->where('transaction_days.0.transactions.0.category_amounts_minor.'.$child->id, '-2000')
+        ->where('transaction_days.0.transactions.0.category_amounts_minor.uncategorized', '-1500'));
+});

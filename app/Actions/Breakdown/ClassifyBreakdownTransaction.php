@@ -2,6 +2,8 @@
 
 namespace App\Actions\Breakdown;
 
+use App\Actions\Categorization\MatchingMerchantTransactions;
+use App\Actions\Categorization\SaveMerchantRule;
 use App\CategoryAssignmentProvenance;
 use App\IncomeSource;
 use App\MerchantNormalizer;
@@ -14,7 +16,11 @@ use Illuminate\Validation\ValidationException;
 
 class ClassifyBreakdownTransaction
 {
-    public function __construct(private MerchantNormalizer $merchantNormalizer) {}
+    public function __construct(
+        private MerchantNormalizer $merchantNormalizer,
+        private SaveMerchantRule $saveMerchantRule,
+        private MatchingMerchantTransactions $history,
+    ) {}
 
     public function handle(
         User $owner,
@@ -29,6 +35,10 @@ class ClassifyBreakdownTransaction
                 ->whereKey($transaction->getKey())
                 ->lockForUpdate()
                 ->firstOrFail();
+
+            if ($applyToMatching && $currentTransaction->voided_at !== null) {
+                throw ValidationException::withMessages(['apply_to_matching' => 'A Voided Transaction cannot start a Merchant Rule.']);
+            }
 
             if ($currentTransaction->hasSpendingContribution()) {
                 if ($applyToMatching && ! $currentTransaction->kind->supportsCategory()) {
@@ -116,36 +126,10 @@ class ClassifyBreakdownTransaction
             ->lockForUpdate()
             ->first();
 
-        $merchantRule ??= new MerchantRule;
-        $merchantRule->fill([
-            'user_id' => $owner->id,
-            'category_id' => $category->id,
-            'merchant' => $transaction->description,
-            'merchant_key' => $merchantKey,
-            'transaction_kind' => $transaction->kind,
-            'currency' => $transaction->currency,
-            'enabled' => true,
-        ])->save();
-        $matchingTransactions = Transaction::query()
-            ->whereBelongsTo($owner, 'owner')
-            ->whereNull('voided_at')
-            ->where('kind', $transaction->kind)
-            ->where('currency', $transaction->currency)
-            ->lockForUpdate()
-            ->get(['id', 'description']);
-        $matchingTransactionIds = $matchingTransactions
-            ->filter(fn (Transaction $candidate): bool => $this->merchantNormalizer->normalizeOrNull($candidate->description) === $merchantKey)
-            ->pluck('id');
+        $rule = $this->saveMerchantRule->handle(
+            $owner, $transaction->description, $category->id, $transaction->kind, $transaction->currency, true, $merchantRule,
+        );
 
-        Transaction::query()
-            ->whereKey($matchingTransactionIds)
-            ->update([
-                'category_id' => $category->id,
-                'category_assignment_provenance' => CategoryAssignmentProvenance::MerchantRule,
-                'merchant_rule_id' => $merchantRule->id,
-                'updated_at' => now(),
-            ]);
-
-        return $matchingTransactionIds->count();
+        return $this->history->applyFromTransaction($owner, $rule, $transaction);
     }
 }

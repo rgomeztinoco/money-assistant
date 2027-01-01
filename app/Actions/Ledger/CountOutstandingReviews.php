@@ -11,28 +11,12 @@ use Illuminate\Support\Facades\DB;
 
 class CountOutstandingReviews
 {
-    /**
-     * @var array<int, array{categories: int, fields: int, refund_relationships: int}>
-     */
-    private array $breakdownsByOwner = [];
-
     public function handle(User $owner): int
     {
         return array_sum($this->breakdown($owner));
     }
 
-    /**
-     * @return array{categories: int, fields: int, refund_relationships: int}
-     */
     public function breakdown(User $owner): array
-    {
-        return $this->breakdownsByOwner[$owner->id] ??= $this->readBreakdown($owner);
-    }
-
-    /**
-     * @return array{categories: int, fields: int, refund_relationships: int}
-     */
-    private function readBreakdown(User $owner): array
     {
         $reviewableTransactions = Transaction::query()
             ->whereBelongsTo($owner, 'owner')

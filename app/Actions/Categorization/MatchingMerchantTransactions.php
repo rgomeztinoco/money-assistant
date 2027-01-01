@@ -47,27 +47,40 @@ final class MatchingMerchantTransactions
         return ['count' => $count, 'transactions' => $transactions];
     }
 
+    public function applyFromTransaction(User $owner, MerchantRule $rule, Transaction $source): int
+    {
+        $this->assign($source, $rule);
+
+        return 1 + $this->apply($owner, $rule, $source->id);
+    }
+
     public function apply(User $owner, MerchantRule $rule, ?int $sourceId = null): int
     {
         $count = 0;
         $merchantKey = $rule->merchant_key;
 
         $this->candidates($owner, $rule->transaction_kind, $rule->currency, $rule->id, $sourceId, $rule->category_id)
+            ->lockForUpdate()
             ->chunkById(200, function ($transactions) use ($rule, $merchantKey, &$count): void {
                 foreach ($transactions as $transaction) {
                     if (! $this->matches($transaction, $merchantKey)) {
                         continue;
                     }
 
-                    $transaction->category_id = $rule->category_id;
-                    $transaction->category_assignment_provenance = CategoryAssignmentProvenance::MerchantRule;
-                    $transaction->merchant_rule_id = $rule->id;
-                    $transaction->save();
+                    $this->assign($transaction, $rule);
                     $count++;
                 }
             });
 
         return $count;
+    }
+
+    private function assign(Transaction $transaction, MerchantRule $rule): void
+    {
+        $transaction->category_id = $rule->category_id;
+        $transaction->category_assignment_provenance = CategoryAssignmentProvenance::MerchantRule;
+        $transaction->merchant_rule_id = $rule->id;
+        $transaction->save();
     }
 
     /** @return Builder<Transaction> */

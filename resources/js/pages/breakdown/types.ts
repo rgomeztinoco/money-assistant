@@ -43,6 +43,9 @@ export type BreakdownDay = {
 };
 
 type BreakdownTransactionBase = {
+    category_amounts_minor: Record<string, string>;
+    net_spending_minor: string;
+    income_minor: string;
     id: number;
     debt_allocation: {
         debt_id: number;

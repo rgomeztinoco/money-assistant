@@ -23,7 +23,8 @@ test('an installment stays in its category once when an existing purchase pays d
     $debt = Debt::sole();
     $payment = Transaction::factory()->for($this->owner, 'owner')->for($this->category)->spending()->pen()->create(['amount_minor' => 12000, 'occurred_on' => '2028-03-12', 'description' => 'Studio']);
     $this->post(route('debts.entries.store', $debt), ['kind' => 'repayment', 'transaction_id' => $payment->id, 'principal_minor' => 11100, 'interest_minor' => 900])->assertSessionHasNoErrors();
-    $this->get('/breakdown?period=month&anchor=2028-03-01')->assertInertia(fn (Assert $p) => $p->where('summary.PEN.net_spending_minor', '12000')->where('summary.PEN.debt_payments_made_minor', '12000'));
+    $this->get('/breakdown?period=month&anchor=2028-03-01')->assertInertia(fn (Assert $p) => $p->where('summary.PEN.net_spending_minor', '12000')->where('summary.PEN.debt_payments_made_minor', '12000')
+        ->where('transaction_days.0.transactions.0.category_amounts_minor.'.$this->category->id, '12000'));
     $this->get('/yearly-payments')->assertInertia(fn (Assert $p) => $p->where('occurrences.0.status', 'paid')->where('occurrences.0.transaction_id', $payment->id));
     $this->get('/budgets')->assertInertia(fn (Assert $p) => $p->where('summary.actual_minor', '12000')->where('summary.planned_minor', '0')->where('summary.limit_minor', '12000')->where('budgets.0.category.id', $this->category->id)->where('summary.available_minor', '0'));
     $this->get('/debts/'.$debt->id)->assertInertia(fn (Assert $p) => $p->where('debt.balance_minor', '24000')->where('entries.0.interest_minor', '900'));
@@ -189,4 +190,47 @@ test('a financed purchase cannot double as a repayment of another debt', functio
     $other = Debt::where('name', 'Other')->sole();
     $this->post(route('debts.entries.store', $other), ['kind' => 'repayment', 'transaction_id' => $purchase->id])->assertSessionHasErrors('debt_id');
     $this->assertDatabaseCount('debt_entries', 0);
+});
+
+test('editing a linked plan keeps partial payments on their installment and protects paid dates', function () {
+    $this->post('/debts', [...$this->loan, 'plan_mode' => 'count', 'installment_count' => 3, 'first_due_on' => '2028-03-12'])->assertSessionHasNoErrors();
+    $plan = RecurringExpense::sole();
+    $billUrl = route('yearly_payments.occurrences.update', $plan);
+    $editUrl = route('yearly_payments.update', $plan);
+    $this->put($billUrl, ['scheduled_on' => '2028-04-12', 'action' => 'confirm', 'paid_minor' => 4000])->assertSessionHasNoErrors();
+    $input = [...$this->bill, 'occurrence_count' => 3, 'amount' => '130'];
+    $this->put($editUrl, [...$input, 'first_due_on' => '2028-03-13'])->assertSessionHasErrors('first_due_on');
+    $this->put($editUrl, [...$input, 'occurrence_count' => 1])->assertSessionHasErrors('ends_on');
+    $this->put($editUrl, $input)->assertSessionHasNoErrors();
+
+    $this->get('/yearly-payments')->assertInertia(fn (Assert $page) => $page
+        ->where('occurrences.1.scheduled_on', '2028-04-12')
+        ->where('occurrences.1.paid_minor', '4000')
+        ->where('occurrences.1.outstanding_minor', '9000'));
+    $this->put($billUrl, ['scheduled_on' => '2028-04-12', 'action' => 'undo'])->assertSessionHasNoErrors();
+    expect(Debt::sole()->balance()->value())->toBe('36000');
+    $this->assertDatabaseCount('transactions', 0);
+});
+
+test('paid history outside a revised schedule stays separate when the plan is linked to a debt', function () {
+    $this->post('/yearly-payments', $this->bill)->assertSessionHasNoErrors();
+    $plan = RecurringExpense::sole();
+    $charge = Transaction::factory()->for($this->owner, 'owner')->for($this->category)->spending()->pen()->create([
+        'amount_minor' => 12000, 'occurred_on' => '2028-03-13', 'description' => 'Studio',
+    ]);
+    $this->put(route('yearly_payments.update', $plan), [...$this->bill, 'first_due_on' => '2028-03-16'])->assertSessionHasNoErrors();
+    $this->post('/debts', [...$this->loan, 'plan_mode' => 'link', 'plan_id' => $plan->id])->assertSessionHasNoErrors();
+
+    $this->get('/yearly-payments')->assertInertia(fn (Assert $page) => $page
+        ->where('occurrences.0.transaction_id', $charge->id)
+        ->where('occurrences.0.scheduled_on', '2028-03-12')
+        ->has('occurrences.1.candidates', 0)
+        ->where('occurrences.1.outstanding_minor', '12000'));
+    $this->put(route('yearly_payments.occurrences.update', $plan), [
+        'scheduled_on' => '2028-03-12', 'action' => 'undo',
+    ])->assertSessionHasNoErrors();
+    $this->get('/yearly-payments')->assertInertia(fn (Assert $page) => $page
+        ->where('occurrences.0.scheduled_on', '2028-03-16'));
+    expect(Debt::sole()->balance()->value())->toBe('36000');
+    $this->assertDatabaseCount('transactions', 1);
 });

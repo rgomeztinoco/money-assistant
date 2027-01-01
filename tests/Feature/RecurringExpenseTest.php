@@ -94,3 +94,80 @@ test('a price change keeps the paid bill linked and only changes future reservat
     $this->get('/budgets')->assertInertia(fn (Assert $p) => $p->where('summary.recurring_paid_minor', '9000')->where('summary.planned_minor', '0'));
     $this->get('/yearly-payments')->assertInertia(fn (Assert $p) => $p->where('recurring_plans.0.next_due_on', '2026-02-15')->where('occurrences.1.amount_minor', '10500'));
 });
+
+test('moving a paid bill by one day keeps the match in the plan, Home and Budgets until Undo', function () {
+    $this->post('/yearly-payments', $this->input)->assertSessionHasNoErrors();
+    $plan = RecurringExpense::sole();
+    $url = route('yearly_payments.occurrences.update', $plan);
+    $charge = $this->charges->create(['amount_minor' => 9500]);
+    $this->put($url, ['scheduled_on' => '2026-01-15', 'action' => 'match', 'transaction_id' => $charge->id])->assertSessionHasNoErrors();
+
+    $this->put(route('yearly_payments.update', $plan), [...$this->input, 'first_due_on' => '2026-01-16'])->assertSessionHasNoErrors();
+
+    $this->get('/yearly-payments')->assertInertia(fn (Assert $page) => $page
+        ->where('occurrences.0.scheduled_on', '2026-01-16')
+        ->where('occurrences.0.due_on', '2026-01-16')
+        ->where('occurrences.0.transaction_id', $charge->id)
+        ->where('recurring_plans.0.next_due_on', '2026-02-16'));
+    $this->get('/?currency=PEN')->assertInertia(fn (Assert $page) => $page
+        ->where('upcoming_bills.0.due_on', '2026-02-16')
+        ->where('budget_snapshots.0.available_minor', '40500'));
+    $this->get('/budgets')->assertInertia(fn (Assert $page) => $page
+        ->where('summary.recurring_paid_minor', '9500')
+        ->where('summary.planned_minor', '0')
+        ->where('summary.available_minor', '40500'));
+
+    $this->put($url, ['scheduled_on' => '2026-01-16', 'action' => 'undo'])->assertSessionHasNoErrors();
+    $this->get('/budgets')->assertInertia(fn (Assert $page) => $page
+        ->where('summary.actual_minor', '9500')
+        ->where('summary.planned_minor', '9000')
+        ->where('summary.recurring_paid_minor', '0'));
+    $this->assertDatabaseCount('transactions', 1);
+});
+
+test('a paid bill outside the revised schedule stays visible until Undo without reviving the old bill', function (array $changes) {
+    $this->post('/yearly-payments', $this->input)->assertSessionHasNoErrors();
+    $plan = RecurringExpense::sole();
+    $charge = $this->charges->create();
+    $this->put(route('yearly_payments.update', $plan), [...$this->input, ...$changes])->assertSessionHasNoErrors();
+
+    $this->get('/yearly-payments')->assertInertia(fn (Assert $page) => $page
+        ->where('occurrences.0.scheduled_on', '2026-01-15')
+        ->where('occurrences.0.status', 'paid')
+        ->where('occurrences.0.transaction_id', $charge->id)
+        ->where('occurrences.0.currency', 'PEN'));
+    $this->get('/budgets')->assertInertia(fn (Assert $page) => $page
+        ->where('summary.recurring_paid_minor', '9000')
+        ->where('summary.planned_minor', '0'));
+
+    $this->put(route('yearly_payments.occurrences.update', $plan), [
+        'scheduled_on' => '2026-01-15', 'action' => 'undo',
+    ])->assertSessionHasNoErrors();
+    $this->get('/budgets')->assertInertia(fn (Assert $page) => $page
+        ->where('summary.recurring_paid_minor', '0')
+        ->where('summary.actual_minor', '9000')
+        ->where('summary.planned_minor', '0'));
+})->with([
+    'new start' => [['first_due_on' => '2026-02-20']],
+    'no due date' => [['frequency' => 'yearly', 'first_due_on' => null]],
+    'different currency' => [['first_due_on' => '2026-02-01', 'currency' => 'USD']],
+]);
+
+test('later schedule edits cannot use a paid bill in another currency to cover a new bill', function () {
+    $this->post('/yearly-payments', $this->input)->assertSessionHasNoErrors();
+    $plan = RecurringExpense::sole();
+    $charge = $this->charges->create();
+    foreach (['2026-02-01', '2026-01-16'] as $date) {
+        $this->put(route('yearly_payments.update', $plan), [
+            ...$this->input, 'currency' => 'USD', 'first_due_on' => $date,
+        ])->assertSessionHasNoErrors();
+    }
+
+    $this->get('/yearly-payments')->assertInertia(fn (Assert $page) => $page
+        ->where('occurrences.0.scheduled_on', '2026-01-15')
+        ->where('occurrences.0.transaction_id', $charge->id)
+        ->where('occurrences.0.currency', 'PEN')
+        ->where('occurrences.1.scheduled_on', '2026-01-16')
+        ->where('occurrences.1.currency', 'USD')
+        ->where('occurrences.1.status', 'planned'));
+});

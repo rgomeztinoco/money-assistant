@@ -6,14 +6,12 @@ use App\Actions\Debts\SyncDebtAllocation;
 use App\CategoryAssignmentProvenance;
 use App\Currency;
 use App\DebtEntryKind;
-use App\ExactInteger;
 use App\IncomeSource;
 use App\Models\Debt;
 use App\Models\DebtEntry;
 use App\Models\Transaction;
 use App\Models\User;
 use App\MovementDirection;
-use App\RefundRelationshipReviewReason;
 use App\ReviewableTransactionField;
 use App\Rules\TransactionClassificationRules;
 use App\StatementMovementClassification;
@@ -27,7 +25,10 @@ use Illuminate\Validation\ValidationException;
 
 class UpdateTransaction
 {
-    public function __construct(private SyncDebtAllocation $syncDebtAllocation) {}
+    public function __construct(
+        private SyncDebtAllocation $syncDebtAllocation,
+        private RefreshRefundReviews $refundReviews,
+    ) {}
 
     public function handle(
         User $owner,
@@ -109,9 +110,6 @@ class UpdateTransaction
                     : null,
                 'provisional_fields' => $remainingProvisionalFields,
             ]);
-            $currentTransaction->refund_relationship_review_reasons = $this->refundReviewReasons(
-                $currentTransaction,
-            );
             $currentTransaction->save();
             $this->syncDebtAllocation->handle($owner, $currentTransaction, $debtId, $debtEntryKind, $unlinkDebt, $debtPrincipalMinor, $debtInterestMinor, $debtInterestIsNew);
             $currentTransaction->unsetRelation('debtEntry');
@@ -139,7 +137,7 @@ class UpdateTransaction
                 $currentTransaction->receiptBreakdown()->lockForUpdate()->first()?->delete();
             }
 
-            $this->refreshAffectedRefunds($owner, $currentTransaction, $previousKind, $previousOriginalSpendingId);
+            $this->refundReviews->handle($owner, $currentTransaction, $previousOriginalSpendingId);
 
             return $currentTransaction->refresh();
         }, 3);
@@ -189,26 +187,11 @@ class UpdateTransaction
                 $transaction->merchant_rule_id = null;
                 $transaction->receiptBreakdown()->lockForUpdate()->first()?->delete();
             }
-            $transaction->refund_relationship_review_reasons = $this->refundReviewReasons($transaction);
             $transaction->save();
-            $this->refreshAffectedRefunds($owner, $transaction, $previousKind, $previousOriginalSpendingId);
+            $this->refundReviews->handle($owner, $transaction, $previousOriginalSpendingId);
 
             return $transaction->refresh();
         }, 3);
-    }
-
-    private function refreshAffectedRefunds(User $owner, Transaction $currentTransaction, TransactionKind $previousKind, ?int $previousOriginalSpendingId): void
-    {
-        $affectedSpendingIds = array_filter([
-            $previousKind === TransactionKind::Spending ? $currentTransaction->id : null,
-            $previousOriginalSpendingId,
-            $currentTransaction->kind === TransactionKind::Spending ? $currentTransaction->id : null,
-            $currentTransaction->original_spending_id,
-        ]);
-
-        foreach (array_unique($affectedSpendingIds) as $spendingId) {
-            $this->refreshLinkedRefundReviewReasons($owner, $spendingId);
-        }
     }
 
     public function validateClassification(
@@ -250,96 +233,6 @@ class UpdateTransaction
         }
     }
 
-    /** @return list<string> */
-    private function refundReviewReasons(Transaction $refund): array
-    {
-        if (
-            $refund->kind !== TransactionKind::Refund
-            || $refund->original_spending_id === null
-            || $refund->voided_at !== null
-        ) {
-            return [];
-        }
-
-        $spending = Transaction::query()
-            ->whereKey($refund->original_spending_id)
-            ->lockForUpdate()
-            ->firstOrFail();
-
-        if ($spending->kind !== TransactionKind::Spending || $spending->voided_at !== null) {
-            return [];
-        }
-        $linkedRefundTotal = ExactInteger::from((string) Transaction::query()
-            ->where('original_spending_id', $spending->getKey())
-            ->where('id', '<>', $refund->getKey())
-            ->whereNull('voided_at')
-            ->sum('amount_minor'))
-            ->add(ExactInteger::from($refund->amount_minor));
-        $reviewReasons = [];
-
-        if ($linkedRefundTotal->compare(ExactInteger::from($spending->amount_minor)) === 1) {
-            $reviewReasons[] = RefundRelationshipReviewReason::CumulativeRefundsExceedSpending->value;
-        }
-
-        if ($spending->receiptBreakdown()->exists()) {
-            $reviewReasons[] = RefundRelationshipReviewReason::ReceiptBreakdownAllocationRequiresReview->value;
-        }
-
-        return $reviewReasons;
-    }
-
-    private function refreshLinkedRefundReviewReasons(User $owner, int $spendingId): void
-    {
-        $spending = Transaction::query()
-            ->whereBelongsTo($owner, 'owner')
-            ->whereKey($spendingId)
-            ->lockForUpdate()
-            ->first();
-
-        if ($spending === null) {
-            return;
-        }
-
-        $linkedRefunds = Transaction::query()
-            ->whereBelongsTo($owner, 'owner')
-            ->where('original_spending_id', $spendingId)
-            ->lockForUpdate()
-            ->get();
-        $activeRefundTotal = ExactInteger::from(0);
-
-        foreach ($linkedRefunds->whereNull('voided_at') as $linkedRefund) {
-            $activeRefundTotal = $activeRefundTotal->add(
-                ExactInteger::from($linkedRefund->amount_minor),
-            );
-        }
-
-        $reviewReasons = [];
-
-        if (
-            $spending->kind === TransactionKind::Spending
-            && $spending->voided_at === null
-        ) {
-            if ($activeRefundTotal->compare(ExactInteger::from($spending->amount_minor)) === 1) {
-                $reviewReasons[] = RefundRelationshipReviewReason::CumulativeRefundsExceedSpending->value;
-            }
-
-            if ($spending->receiptBreakdown()->exists()) {
-                $reviewReasons[] = RefundRelationshipReviewReason::ReceiptBreakdownAllocationRequiresReview->value;
-            }
-        }
-
-        foreach ($linkedRefunds as $linkedRefund) {
-            $linkedRefund->refund_relationship_review_reasons = $linkedRefund->voided_at === null
-                ? $reviewReasons
-                : [];
-
-            if ($linkedRefund->isDirty('refund_relationship_review_reasons')) {
-                $linkedRefund->save();
-            }
-        }
-    }
-
-    /** @return list<string> */
     private function remainingProvisionalFields(
         Transaction $transaction,
         CarbonImmutable $occurredOn,

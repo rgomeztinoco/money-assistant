@@ -7,6 +7,8 @@ use Carbon\CarbonImmutable;
 
 final class Schedule
 {
+    public const MATCH_WINDOW_DAYS = 3;
+
     public static function anniversary(string $monthDay, int $year): CarbonImmutable
     {
         [$month,$day] = array_map('intval', explode('-', $monthDay));
