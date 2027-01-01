@@ -267,6 +267,7 @@ export function BudgetEditor({
                                             )}
                                         </Field>
                                         <Commitments
+                                            key={category + month}
                                             items={items}
                                             currency={currency}
                                         />

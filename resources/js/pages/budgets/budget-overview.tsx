@@ -23,7 +23,6 @@ import { formatMinorUnits } from '@/lib/format-minor-units';
 import { cn } from '@/lib/utils';
 import type { Currency, ReportingPeriod } from '@/types';
 import { BudgetProgress } from './budget-details';
-import { Commitments } from './commitments';
 import { currencyColors } from './currency-colors';
 import type { BudgetAmounts } from './index';
 
@@ -178,7 +177,6 @@ export function BudgetOverview({
                         )}
                     </p>
                 )}
-                <Commitments items={amounts.commitments} currency={currency} />
                 <div className="grid gap-1.5">
                     {limit !== null && limit > 0n && (
                         <BudgetProgress

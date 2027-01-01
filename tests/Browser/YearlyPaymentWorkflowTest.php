@@ -12,7 +12,7 @@ test('recurring expense forms add edit pause resume and update the planning assu
     $owner = User::factory()->create();
     $this->actingAs($owner);
 
-    $page = visit('/yearly-payments');
+    $page = visit('/recurring-expenses');
     $page->assertSee('No active commitments')
         ->click('Add recurring expense')->select('#payment-frequency', 'yearly')
         ->fill('#payment-name', 'Insurance')
@@ -71,7 +71,7 @@ test('the recurring expense planner shows full-year native targets and adds the 
     $annual = '[data-test="yearly-payments-annual-target"]';
     $monthly = '[data-test="yearly-payments-monthly-plan"]';
 
-    visit('/yearly-payments')
+    visit('/recurring-expenses')
         ->assertSee('Full-year target')
         ->assertSeeIn($annual, 'S/ 1,320.00')
         ->assertSeeIn($annual, '$ 120.00')
@@ -91,7 +91,7 @@ test('the mobile planner opens the editor and keeps exact values when validation
     YearlyPaymentSetting::factory()->for($owner, 'owner')->create(['pen_per_usd' => '3.7500']);
     $this->actingAs($owner);
 
-    $page = visit('/yearly-payments')->on()->mobile();
+    $page = visit('/recurring-expenses')->on()->mobile();
     $page->assertSee('S/ 180,143,985,094,819.86')
         ->assertScript(<<<'JS'
             (() => {
@@ -180,7 +180,7 @@ test('desktop planner keeps its controls visible while the commitment table scro
     RecurringExpense::factory()->for($owner, 'owner')->paused()->create(['name' => 'Paused insurance']);
     $this->actingAs($owner);
 
-    visit('/yearly-payments')->resize(1280, 800)
+    visit('/recurring-expenses')->resize(1280, 800)
         ->assertSeeIn('[role="tab"][aria-selected="true"]:has-text("Active")', '40')
         ->assertDontSee('Paused insurance')
         ->screenshot(filename: 'yearly-payments-full-desktop')
@@ -209,7 +209,7 @@ test('recurring due dates offer valid days support leap day and can be cleared',
     $owner = User::factory()->create();
     $this->actingAs($owner);
 
-    $page = visit('/yearly-payments')->on()->mobile()->click('Add recurring expense')->select('#payment-frequency', 'yearly');
+    $page = visit('/recurring-expenses')->on()->mobile()->click('Add recurring expense')->select('#payment-frequency', 'yearly');
     $page->fill('#payment-name', 'Annual renewal')
         ->fill('#payment-amount', '120.00')
         ->select('#payment-due-month', '01')
@@ -252,7 +252,7 @@ test('monthly bills can be matched, undone and moved from the recurring expenses
     $owner = User::factory()->create();
     $this->actingAs($owner);
     Transaction::factory()->for($owner, 'owner')->spending()->pen()->create(['occurred_on' => '2026-10-08', 'amount_minor' => 9500, 'description' => 'Home internet']);
-    visit('/yearly-payments')->resize(1360, 830)
+    visit('/recurring-expenses')->resize(1360, 830)
         ->click('Add recurring expense')->fill('#payment-name', 'Home internet')->fill('#payment-amount', '90')->fill('#payment-first', '2026-10-08')->press('Add payment')
         ->assertSee('Recurring expense added.')->click('[role="tab"]:has-text("Bills")')->assertSee('Match charge')
         ->screenshot(filename: 'recurring-bills')->press('Match charge')->assertSee('Undo match')->assertSee('S/ 95.00')
@@ -271,7 +271,7 @@ test('a paid bill remains visible with Undo when the new schedule starts next mo
     ]);
     $this->actingAs($owner);
 
-    visit('/yearly-payments')->resize(1360, 830)
+    visit('/recurring-expenses')->resize(1360, 830)
         ->click('[aria-label="Actions for Internet"]')
         ->click('[role="menuitem"]:has-text("Edit")')
         ->fill('#payment-first', '2026-02-20')

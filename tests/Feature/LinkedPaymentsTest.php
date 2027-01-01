@@ -18,14 +18,14 @@ beforeEach(function () {
 });
 
 test('an installment stays in its category once when an existing purchase pays down a linked debt', function () {
-    $this->post('/yearly-payments', $this->bill)->assertSessionHasNoErrors();
+    $this->post('/recurring-expenses', $this->bill)->assertSessionHasNoErrors();
     $this->post('/debts', [...$this->loan, 'plan_mode' => 'link', 'plan_id' => RecurringExpense::sole()->id])->assertSessionHasNoErrors();
     $debt = Debt::sole();
     $payment = Transaction::factory()->for($this->owner, 'owner')->for($this->category)->spending()->pen()->create(['amount_minor' => 12000, 'occurred_on' => '2028-03-12', 'description' => 'Studio']);
     $this->post(route('debts.entries.store', $debt), ['kind' => 'repayment', 'transaction_id' => $payment->id, 'principal_minor' => 11100, 'interest_minor' => 900])->assertSessionHasNoErrors();
     $this->get('/breakdown?period=month&anchor=2028-03-01')->assertInertia(fn (Assert $p) => $p->where('summary.PEN.net_spending_minor', '12000')->where('summary.PEN.debt_payments_made_minor', '12000')
         ->where('transaction_days.0.transactions.0.category_amounts_minor.'.$this->category->id, '12000'));
-    $this->get('/yearly-payments')->assertInertia(fn (Assert $p) => $p->where('occurrences.0.status', 'paid')->where('occurrences.0.transaction_id', $payment->id));
+    $this->get('/recurring-expenses')->assertInertia(fn (Assert $p) => $p->where('occurrences.0.status', 'paid')->where('occurrences.0.transaction_id', $payment->id));
     $this->get('/budgets')->assertInertia(fn (Assert $p) => $p->where('summary.actual_minor', '12000')->where('summary.planned_minor', '0')->where('summary.limit_minor', '12000')->where('budgets.0.category.id', $this->category->id)->where('summary.available_minor', '0'));
     $this->get('/debts/'.$debt->id)->assertInertia(fn (Assert $p) => $p->where('debt.balance_minor', '24000')->where('entries.0.interest_minor', '900'));
 });
@@ -34,7 +34,7 @@ test('scheduled payments reserve only unpaid amounts and stop at the last instal
     $this->post('/debts', [...$this->loan, 'plan_mode' => 'fixed', 'payment_minor' => '15500', 'first_due_on' => '2028-03-12'])->assertSessionHasNoErrors();
     $debt = Debt::sole();
     $this->post(route('debts.entries.store', $debt), ['kind' => 'repayment', 'occurred_on' => '2028-03-13', 'amount' => '40', 'description' => 'First part'])->assertSessionHasNoErrors();
-    $this->get('/yearly-payments')->assertInertia(fn (Assert $p) => $p->has('occurrences', 3)->where('occurrences.0.outstanding_minor', '11500')->where('occurrences.2.amount_minor', '5000'));
+    $this->get('/recurring-expenses')->assertInertia(fn (Assert $p) => $p->has('occurrences', 3)->where('occurrences.0.outstanding_minor', '11500')->where('occurrences.2.amount_minor', '5000'));
     $this->get('/budgets')->assertInertia(fn (Assert $p) => $p->where('summary.planned_minor', '11500')->where('summary.actual_minor', '4000')->where('summary.limit_minor', '15500')->has('summary.commitments', 2));
     $this->post(route('debts.entries.store', $debt), ['kind' => 'repayment', 'occurred_on' => '2028-03-13', 'amount' => '115', 'description' => 'Second part'])->assertSessionHasNoErrors();
     $this->get('/budgets')->assertInertia(fn (Assert $p) => $p->where('summary.planned_minor', '0')->where('summary.actual_minor', '15500')->where('summary.limit_minor', '15500'));
@@ -75,10 +75,10 @@ test('extra payments cap reservations until the owner chooses how to adjust the 
 test('a manual parent limit includes the child reservations only once and an end date is inclusive', function () {
     $parent = Category::factory()->for($this->owner, 'owner')->create();
     $this->category->update(['parent_id' => $parent->id]);
-    $this->post('/yearly-payments', [...$this->bill, 'ends_on' => '2028-04-12'])->assertSessionHasNoErrors();
+    $this->post('/recurring-expenses', [...$this->bill, 'ends_on' => '2028-04-12'])->assertSessionHasNoErrors();
     $this->post('/budgets', ['category_id' => $parent->id, 'amount' => '320', 'month' => '2028-03', 'currency' => 'PEN'])->assertSessionHasNoErrors();
     $this->get('/budgets')->assertInertia(fn (Assert $p) => $p->where('summary.limit_minor', '32000')->has('summary.commitments', 1)->where('summary.available_minor', '20000'));
-    $this->get('/yearly-payments')->assertInertia(fn (Assert $p) => $p->has('occurrences', 2));
+    $this->get('/recurring-expenses')->assertInertia(fn (Assert $p) => $p->has('occurrences', 2));
 });
 
 test('one early payment covers multiple dates in its payment month and undo restores every reservation', function () {
@@ -113,17 +113,17 @@ test('missed goals leave the next month unchanged while obligations carry forwar
         $this->post('/debts', [...$this->loan, 'plan_type' => $type, 'plan_mode' => 'count', 'installment_count' => 3, 'first_due_on' => '2028-02-12'])->assertSessionHasNoErrors();
     }
     $this->get('/budgets')->assertInertia(fn (Assert $p) => $p->where('summary.planned_minor', '36000')->has('summary.commitments', 3));
-    $this->get('/yearly-payments')->assertInertia(fn (Assert $p) => $p->where('occurrences.0.status', 'missed')->where('occurrences.1.status', 'overdue'));
+    $this->get('/recurring-expenses')->assertInertia(fn (Assert $p) => $p->where('occurrences.0.status', 'missed')->where('occurrences.1.status', 'overdue'));
 });
 
 test('a finite yearly bill stops contributing to the annual plan after its last due date', function () {
-    $this->post('/yearly-payments', ['name' => 'Club membership', 'currency' => 'PEN', 'amount' => '63', 'frequency' => 'yearly', 'due_month_day' => '06-07', 'ends_on' => '2028-06-07'])->assertSessionHasNoErrors();
+    $this->post('/recurring-expenses', ['name' => 'Club membership', 'currency' => 'PEN', 'amount' => '63', 'frequency' => 'yearly', 'due_month_day' => '06-07', 'ends_on' => '2028-06-07'])->assertSessionHasNoErrors();
     $this->travelTo(CarbonImmutable::parse('2029-01-20 18:00 UTC'));
-    $this->get('/yearly-payments')->assertInertia(fn (Assert $p) => $p->where('plan.native_targets.0.annual_target_minor', '0')->where('plan.commitments.0.next_due_on', null));
+    $this->get('/recurring-expenses')->assertInertia(fn (Assert $p) => $p->where('plan.native_targets.0.annual_target_minor', '0')->where('plan.commitments.0.next_due_on', null));
 });
 
 test('linking a plan with an existing matched charge preserves one withdrawal and one paid installment', function () {
-    $this->post('/yearly-payments', $this->bill)->assertSessionHasNoErrors();
+    $this->post('/recurring-expenses', $this->bill)->assertSessionHasNoErrors();
     Transaction::factory()->for($this->owner, 'owner')->for($this->category)->spending()->pen()->create(['amount_minor' => 12000, 'occurred_on' => '2028-03-12', 'description' => 'Studio']);
     $this->post('/debts', [...$this->loan, 'plan_mode' => 'link', 'plan_id' => RecurringExpense::sole()->id])->assertSessionHasNoErrors();
     expect(Debt::sole()->balance()->value())->toBe('24000');
@@ -132,7 +132,7 @@ test('linking a plan with an existing matched charge preserves one withdrawal an
 });
 
 test('linking an older debt to a plan counts the original payment in full and retains its interest details', function () {
-    $this->post('/yearly-payments', $this->bill)->assertSessionHasNoErrors();
+    $this->post('/recurring-expenses', $this->bill)->assertSessionHasNoErrors();
     $debt = Debt::factory()->for($this->owner, 'owner')->create(collect($this->loan)->except(['category_id', 'repayment_mode'])->all());
     $this->post(route('debts.entries.store', $debt), ['kind' => 'repayment', 'occurred_on' => '2028-03-12', 'amount' => '120', 'description' => 'Historical charge', 'principal' => '113', 'interest' => '7'])->assertSessionHasNoErrors();
     $original = Transaction::sole()->id;
@@ -149,19 +149,19 @@ test('linking an older debt to a plan counts the original payment in full and re
 test('automatic limits include a child commitment once without creating room for unrelated spending', function () {
     $parent = Category::factory()->for($this->owner, 'owner')->create();
     $this->category->update(['parent_id' => $parent->id]);
-    $this->post('/yearly-payments', $this->bill)->assertSessionHasNoErrors();
-    $this->post('/yearly-payments', [...$this->bill, 'name' => 'Printing', 'category_id' => $parent->id, 'amount' => '15'])->assertSessionHasNoErrors();
+    $this->post('/recurring-expenses', $this->bill)->assertSessionHasNoErrors();
+    $this->post('/recurring-expenses', [...$this->bill, 'name' => 'Printing', 'category_id' => $parent->id, 'amount' => '15'])->assertSessionHasNoErrors();
     Transaction::factory()->for($this->owner, 'owner')->for($this->category)->spending()->pen()->create(['amount_minor' => 2100, 'occurred_on' => '2028-03-08', 'description' => 'Other']);
     $this->get('/budgets')->assertInertia(fn (Assert $p) => $p->where('summary.limit_minor', '13500')->where('summary.planned_minor', '13500')->where('summary.available_minor', '-2100')->where('budgets.0.limit_minor', '13500')->where('budgets.0.available_minor', '-2100'));
 });
 
 test('an ordinary bill and a loan cannot both automatically claim the same charge', function () {
-    $this->post('/yearly-payments', $this->bill)->assertSessionHasNoErrors();
+    $this->post('/recurring-expenses', $this->bill)->assertSessionHasNoErrors();
     $this->post('/debts', [...$this->loan, 'plan_mode' => 'count', 'installment_count' => 3, 'first_due_on' => '2028-03-12'])->assertSessionHasNoErrors();
     $this->post('/transactions', ['kind' => 'spending', 'direction' => 'debit', 'currency' => 'PEN', 'amount' => '120', 'occurred_on' => '2028-03-12', 'description' => 'Studio'])->assertSessionHasNoErrors();
     $this->assertDatabaseCount('debt_entries', 0);
     $this->get('/budgets')->assertInertia(fn (Assert $p) => $p->where('summary.planned_minor', '24000'));
-    $this->get('/yearly-payments')->assertInertia(fn (Assert $p) => $p->has('occurrences.0.candidates', 1)->has('occurrences.1.candidates', 1));
+    $this->get('/recurring-expenses')->assertInertia(fn (Assert $p) => $p->has('occurrences.0.candidates', 1)->has('occurrences.1.candidates', 1));
 });
 
 test('a card transfer can cover two purchases without exceeding the unallocated amount', function () {
@@ -203,7 +203,7 @@ test('editing a linked plan keeps partial payments on their installment and prot
     $this->put($editUrl, [...$input, 'occurrence_count' => 1])->assertSessionHasErrors('ends_on');
     $this->put($editUrl, $input)->assertSessionHasNoErrors();
 
-    $this->get('/yearly-payments')->assertInertia(fn (Assert $page) => $page
+    $this->get('/recurring-expenses')->assertInertia(fn (Assert $page) => $page
         ->where('occurrences.1.scheduled_on', '2028-04-12')
         ->where('occurrences.1.paid_minor', '4000')
         ->where('occurrences.1.outstanding_minor', '9000'));
@@ -213,7 +213,7 @@ test('editing a linked plan keeps partial payments on their installment and prot
 });
 
 test('paid history outside a revised schedule stays separate when the plan is linked to a debt', function () {
-    $this->post('/yearly-payments', $this->bill)->assertSessionHasNoErrors();
+    $this->post('/recurring-expenses', $this->bill)->assertSessionHasNoErrors();
     $plan = RecurringExpense::sole();
     $charge = Transaction::factory()->for($this->owner, 'owner')->for($this->category)->spending()->pen()->create([
         'amount_minor' => 12000, 'occurred_on' => '2028-03-13', 'description' => 'Studio',
@@ -221,7 +221,7 @@ test('paid history outside a revised schedule stays separate when the plan is li
     $this->put(route('yearly_payments.update', $plan), [...$this->bill, 'first_due_on' => '2028-03-16'])->assertSessionHasNoErrors();
     $this->post('/debts', [...$this->loan, 'plan_mode' => 'link', 'plan_id' => $plan->id])->assertSessionHasNoErrors();
 
-    $this->get('/yearly-payments')->assertInertia(fn (Assert $page) => $page
+    $this->get('/recurring-expenses')->assertInertia(fn (Assert $page) => $page
         ->where('occurrences.0.transaction_id', $charge->id)
         ->where('occurrences.0.scheduled_on', '2028-03-12')
         ->has('occurrences.1.candidates', 0)
@@ -229,7 +229,7 @@ test('paid history outside a revised schedule stays separate when the plan is li
     $this->put(route('yearly_payments.occurrences.update', $plan), [
         'scheduled_on' => '2028-03-12', 'action' => 'undo',
     ])->assertSessionHasNoErrors();
-    $this->get('/yearly-payments')->assertInertia(fn (Assert $page) => $page
+    $this->get('/recurring-expenses')->assertInertia(fn (Assert $page) => $page
         ->where('occurrences.0.scheduled_on', '2028-03-16'));
     expect(Debt::sole()->balance()->value())->toBe('36000');
     $this->assertDatabaseCount('transactions', 1);

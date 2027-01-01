@@ -5,6 +5,7 @@ import {
     MoreHorizontal,
     Plus,
     SlidersHorizontal,
+    X,
 } from 'lucide-react';
 import { useState } from 'react';
 import {
@@ -75,6 +76,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { PaymentEditor } from '@/components/yearly-payment-editor';
 import { formatContextualDate } from '@/lib/date-presentation';
 import { formatMinorUnits } from '@/lib/format-minor-units';
+import { cn } from '@/lib/utils';
 import { index } from '@/routes/yearly_payments';
 import type { Currency } from '@/types';
 import type { Occurrence } from '@/types/yearly-payment';
@@ -484,9 +486,16 @@ export default function YearlyPayments({
     const [open, setOpen] = useState(false);
     const [rateOpen, setRateOpen] = useState(false);
     const [editing, setEditing] = useState<YearlyPayment | null>(null);
-    const selectedPlan = Number(
-        new URLSearchParams(usePage().url.split('?')[1]).get('plan'),
+    const query = new URLSearchParams(usePage().url.split('?')[1]);
+    const planId = query.get('plan');
+    const showBills = planId !== null || query.get('tab') === 'bills';
+    const selectedPlan = recurring_plans.find(
+        (payment) => String(payment.id) === planId,
     );
+    const bills =
+        planId === null
+            ? occurrences
+            : occurrences.filter((bill) => bill.plan_id === selectedPlan?.id);
     const combined = plan.combined_estimate;
     const planningRate = plan.planning_rate.pen_per_usd;
     const hasUsdCommitments = plan.native_targets.some(
@@ -646,13 +655,18 @@ export default function YearlyPayments({
                             )}
                         />
                     </aside>
-                    <Card className="order-2 min-h-0 min-w-0 gap-3 xl:order-none xl:col-start-1 xl:row-span-2 xl:row-start-1">
+                    <Card
+                        className={cn(
+                            'min-h-0 min-w-0 gap-3 xl:order-none xl:col-start-1 xl:row-span-2 xl:row-start-1',
+                            !showBills && 'order-2',
+                        )}
+                    >
                         <CardHeader>
                             <CardTitle>Commitments</CardTitle>
                         </CardHeader>
                         <CardContent className="flex min-h-0 flex-1 flex-col">
                             <Tabs
-                                defaultValue={selectedPlan ? 'bills' : 'active'}
+                                defaultValue={showBills ? 'bills' : 'active'}
                                 className="flex min-h-0 flex-1 flex-col gap-3"
                             >
                                 <TabsList className="shrink-0">
@@ -660,7 +674,7 @@ export default function YearlyPayments({
                                         Bills{' '}
                                         <Badge variant="secondary">
                                             {
-                                                occurrences.filter(
+                                                bills.filter(
                                                     (b) => b.status !== 'paid',
                                                 ).length
                                             }
@@ -683,17 +697,41 @@ export default function YearlyPayments({
                                     value="bills"
                                     className="min-h-0 overflow-auto"
                                 >
-                                    <Bills
-                                        bills={
-                                            selectedPlan
-                                                ? occurrences.filter(
-                                                      (b) =>
-                                                          b.plan_id ===
-                                                          selectedPlan,
-                                                  )
-                                                : occurrences
-                                        }
-                                    />
+                                    {planId !== null && (
+                                        <div
+                                            className="sticky top-0 z-10 mb-2 flex items-center justify-between gap-2 border-b bg-card pb-2"
+                                            data-test="bill-filter"
+                                        >
+                                            <span className="min-w-0 text-sm wrap-anywhere">
+                                                {selectedPlan ? (
+                                                    <>
+                                                        Showing bills for{' '}
+                                                        <strong>
+                                                            {selectedPlan.name}
+                                                        </strong>
+                                                    </>
+                                                ) : (
+                                                    'This recurring expense is unavailable.'
+                                                )}
+                                            </span>
+                                            <Button
+                                                asChild
+                                                variant="outline"
+                                                size="sm"
+                                                className="shrink-0"
+                                            >
+                                                <Link
+                                                    href={index({
+                                                        query: { tab: 'bills' },
+                                                    })}
+                                                    replace
+                                                >
+                                                    <X /> Clear filter
+                                                </Link>
+                                            </Button>
+                                        </div>
+                                    )}
+                                    <Bills bills={bills} />
                                 </TabsContent>
                                 <TabsContent
                                     value="active"

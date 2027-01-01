@@ -4,6 +4,7 @@ import { formatMinorUnits } from '@/lib/format-minor-units';
 import { show } from '@/routes/debts';
 import { index } from '@/routes/yearly_payments';
 import type { Currency } from '@/types';
+import { PlanningList } from './planning-list';
 
 export type Commitment = {
     plan_id: number;
@@ -33,60 +34,87 @@ export function Commitments({
         return null;
     }
 
+    const ordered = items.toSorted(
+        (a, b) =>
+            Number(a.status === 'paid') - Number(b.status === 'paid') ||
+            a.due_on.localeCompare(b.due_on),
+    );
+
     return (
-        <div className="grid gap-2">
+        <div className="grid min-w-0 gap-2">
             <h3 className="text-sm font-medium">Recurring payments</h3>
-            <ul className="max-h-44 divide-y overflow-y-auto text-sm">
-                {items.map((item, i) => (
-                    <li
-                        key={i}
-                        className="flex items-center justify-between gap-2 py-2"
-                    >
-                        <div className="min-w-0">
-                            <Link
-                                href={
-                                    item.debt_id
-                                        ? show.url(item.debt_id)
-                                        : index.url({
-                                              query: { plan: item.plan_id },
-                                          })
-                                }
-                                className="font-medium underline-offset-4 hover:underline"
+            <PlanningList
+                items={ordered}
+                label="payments"
+                searchText={(item) => item.name}
+            >
+                {(page) => (
+                    <ul className="divide-y text-sm">
+                        {page.map((item, i) => (
+                            <li
+                                key={i}
+                                className="flex items-center justify-between gap-2 py-2"
                             >
-                                {item.name}
-                            </Link>
-                            <div className="type-meta text-muted-foreground">
-                                {item.installment && item.count
-                                    ? item.installment +
-                                      ' of ' +
-                                      item.count +
-                                      ' · '
-                                    : ''}
-                                Due {formatContextualDate(item.due_on)}
-                                {item.status === 'paid' &&
-                                    ' · Paid ' +
-                                        formatContextualDate(item.date)}
-                            </div>
-                        </div>
-                        <div className="text-right whitespace-nowrap tabular-nums">
-                            {formatMinorUnits(item.amount_minor, currency)}
-                            {item.status !== 'paid' && (
-                                <div
-                                    className={
-                                        item.status === 'overdue'
-                                            ? 'text-xs text-destructive'
-                                            : 'type-meta text-muted-foreground'
-                                    }
-                                >
-                                    {item.status === 'overdue'
-                                        ? 'Overdue'
-                                        : 'Reserved'}
+                                <div className="min-w-0">
+                                    <Link
+                                        href={index.url({
+                                            query: { plan: item.plan_id },
+                                        })}
+                                        className="font-medium wrap-anywhere underline-offset-4 hover:underline"
+                                    >
+                                        {item.name}
+                                    </Link>
+                                    <div className="type-meta text-muted-foreground">
+                                        {item.installment && item.count
+                                            ? item.installment +
+                                              ' of ' +
+                                              item.count +
+                                              ' · '
+                                            : ''}
+                                        Due {formatContextualDate(item.due_on)}
+                                        {item.debt_id && (
+                                            <>
+                                                {' '}
+                                                ·{' '}
+                                                <Link
+                                                    href={show.url(
+                                                        item.debt_id,
+                                                    )}
+                                                    className="underline underline-offset-2"
+                                                >
+                                                    View debt
+                                                </Link>
+                                            </>
+                                        )}
+                                        {item.status === 'paid' &&
+                                            ' · Paid ' +
+                                                formatContextualDate(item.date)}
+                                    </div>
                                 </div>
-                            )}
-                        </div>
-                    </li>
-                ))}
-            </ul>
+                                <div className="text-right whitespace-nowrap tabular-nums">
+                                    {formatMinorUnits(
+                                        item.amount_minor,
+                                        currency,
+                                    )}
+                                    {item.status !== 'paid' && (
+                                        <div
+                                            className={
+                                                item.status === 'overdue'
+                                                    ? 'text-xs text-destructive'
+                                                    : 'type-meta text-muted-foreground'
+                                            }
+                                        >
+                                            {item.status === 'overdue'
+                                                ? 'Overdue'
+                                                : 'Reserved'}
+                                        </div>
+                                    )}
+                                </div>
+                            </li>
+                        ))}
+                    </ul>
+                )}
+            </PlanningList>
         </div>
     );
 }

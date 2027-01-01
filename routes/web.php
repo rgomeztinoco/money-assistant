@@ -43,10 +43,12 @@ Route::middleware(['auth'])->group(function () {
     Route::put('debts/{debt}/entries/{entry}', [DebtEntryController::class, 'update'])->name('debts.entries.update');
     Route::get('debts/{debt}/transactions', [DebtController::class, 'transactions'])->name('debts.transactions');
     Route::resource('debts', DebtController::class)->only(['index', 'store', 'show', 'update']);
-    Route::put('yearly-payments/{yearly_payment}/occurrences', RecurringOccurrenceController::class)->name('yearly_payments.occurrences.update');
-    Route::put('yearly-payments/planning-rate', [PlanningExchangeRateController::class, 'update'])->name('yearly_payments.planning_rate.update');
-    Route::put('yearly-payments/{yearly_payment}/state', [YearlyPaymentStateController::class, 'update'])->name('yearly_payments.state.update');
-    Route::resource('yearly-payments', YearlyPaymentController::class)
+    Route::get('yearly-payments', [YearlyPaymentController::class, 'legacy']);
+    Route::put('recurring-expenses/{yearly_payment}/occurrences', RecurringOccurrenceController::class)->name('yearly_payments.occurrences.update');
+    Route::put('recurring-expenses/planning-rate', [PlanningExchangeRateController::class, 'update'])->name('yearly_payments.planning_rate.update');
+    Route::put('recurring-expenses/{yearly_payment}/state', [YearlyPaymentStateController::class, 'update'])->name('yearly_payments.state.update');
+    Route::resource('recurring-expenses', YearlyPaymentController::class)
+        ->parameters(['recurring-expenses' => 'yearly_payment'])
         ->only(['index', 'store', 'update'])
         ->names(['index' => 'yearly_payments.index', 'store' => 'yearly_payments.store', 'update' => 'yearly_payments.update']);
     Route::get('breakdown', BreakdownController::class)->name('breakdown.index');

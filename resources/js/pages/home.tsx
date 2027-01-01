@@ -756,7 +756,9 @@ function BudgetPanel({
                     {bills.length > 4 && (
                         <Link
                             className="type-meta hover:underline"
-                            href={yearlyPaymentsIndex()}
+                            href={yearlyPaymentsIndex({
+                                query: { tab: 'bills' },
+                            })}
                         >
                             View all {bills.length} bills
                         </Link>
