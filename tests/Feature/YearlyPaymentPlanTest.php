@@ -10,11 +10,11 @@ use Inertia\Testing\AssertableInertia as Assert;
 test('an owner can add a yearly payment and see annual and monthly targets', function () {
     $owner = User::factory()->create();
 
-    $this->actingAs($owner)->post('/yearly-payments', [
+    $this->actingAs($owner)->post('/recurring-expenses', [
         'name' => 'Insurance', 'amount' => '2400.00', 'currency' => 'PEN',
-    ])->assertRedirect('/yearly-payments');
+    ])->assertRedirect('/recurring-expenses');
 
-    $this->get('/yearly-payments')->assertInertia(fn (Assert $page) => $page
+    $this->get('/recurring-expenses')->assertInertia(fn (Assert $page) => $page
         ->component('yearly-payments/index')
         ->where('plan.commitments.0.name', 'Insurance')
         ->where('plan.commitments.0.amount_minor', '240000')
@@ -38,13 +38,13 @@ test('editing pausing and resuming preserves the commitment and immediately reca
         ->where('plan.native_targets.0.annual_target_minor', '1202')
         ->where('plan.native_targets.0.monthly_recommendation_minor', '101'));
 
-    $this->put('/yearly-payments/'.$payment->id.'/state', ['is_active' => false])->assertRedirect(route('yearly_payments.index'));
+    $this->put('/recurring-expenses/'.$payment->id.'/state', ['is_active' => false])->assertRedirect(route('yearly_payments.index'));
     $this->get(route('yearly_payments.index'))->assertInertia(fn (Assert $page) => $page
         ->has('plan.commitments', 2)
         ->where('plan.commitments.0.is_active', false)
         ->where('plan.commitments.0.target_minor', '1201')
         ->where('plan.native_targets.0.annual_target_minor', '1'));
-    $this->put('/yearly-payments/'.$payment->id.'/state', ['is_active' => true])->assertRedirect(route('yearly_payments.index'));
+    $this->put('/recurring-expenses/'.$payment->id.'/state', ['is_active' => true])->assertRedirect(route('yearly_payments.index'));
     $this->get(route('yearly_payments.index'))->assertInertia(fn (Assert $page) => $page
         ->where('plan.commitments.0.is_active', true)
         ->where('plan.native_targets.0.annual_target_minor', '1202'));
@@ -63,7 +63,7 @@ test('manual conversion keeps currencies separate and rounds the final annual es
         ->where('plan.native_targets.1.annual_target_minor', '1')
         ->where('plan.combined_estimate.status', 'unavailable')
         ->where('plan.planning_rate.pen_per_usd', null));
-    $this->put('/yearly-payments/planning-rate', ['pen_per_usd' => '3.500000000000000001'])->assertRedirect(route('yearly_payments.index'));
+    $this->put('/recurring-expenses/planning-rate', ['pen_per_usd' => '3.500000000000000001'])->assertRedirect(route('yearly_payments.index'));
     $this->get(route('yearly_payments.index'))->assertInertia(fn (Assert $page) => $page
         ->where('plan.native_targets.0.annual_target_minor', '9007199254740994')
         ->where('plan.native_targets.1.annual_target_minor', '1')
@@ -73,11 +73,11 @@ test('manual conversion keeps currencies separate and rounds the final annual es
         ->where('plan.planning_rate.pen_per_usd', '3.500000000000000001')
         ->where('plan.planning_rate.direction', 'PEN per USD')
         ->where('plan.planning_rate.source', 'manual'));
-    $this->put('/yearly-payments/planning-rate', ['pen_per_usd' => '4.01'])->assertRedirect(route('yearly_payments.index'));
+    $this->put('/recurring-expenses/planning-rate', ['pen_per_usd' => '4.01'])->assertRedirect(route('yearly_payments.index'));
     $this->get(route('yearly_payments.index'))->assertInertia(fn (Assert $page) => $page
         ->where('plan.native_targets.0.annual_target_minor', '9007199254740994')
         ->where('plan.combined_estimate.annual_target_minor', '9007199254740999'));
-    $this->put('/yearly-payments/planning-rate', [])->assertRedirect(route('yearly_payments.index'));
+    $this->put('/recurring-expenses/planning-rate', [])->assertRedirect(route('yearly_payments.index'));
     $this->get(route('yearly_payments.index'))->assertInertia(fn (Assert $page) => $page
         ->where('plan.planning_rate.pen_per_usd', null)
         ->where('plan.combined_estimate.status', 'unavailable'));

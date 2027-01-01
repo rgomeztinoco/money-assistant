@@ -2,6 +2,7 @@
 
 use App\Models\Budget;
 use App\Models\Category;
+use App\Models\RecurringExpense;
 use App\Models\Transaction;
 use App\Models\User;
 use Carbon\CarbonImmutable;
@@ -213,7 +214,9 @@ test('current budgets forecast cumulative spending, compare history and allocate
         ->click('[aria-label="Show budget for Food"]')
         ->assertSeeIn('[data-test="budget-planning"] dl', 'S/ 620.00')
         ->assertSeeIn('[data-test="budget-planning"] dl', 'S/ 310.00')
+        ->click('[role="tab"]:has-text("Groups")')
         ->select('select[aria-label="Group for Food > Dining"]', '')
+        ->click('[role="tab"]:has-text("Allocation")')
         ->assertSeeIn('[data-test="budget-planning"] dl', 'S/ 930.00')
         ->click('Overview')
         ->assertSeeIn('[aria-label="Budget progress"]', 'S/ 304.00 left')
@@ -266,19 +269,65 @@ test('a recurring payment links to a debt and explains its automatic allocation 
     $this->travelTo(CarbonImmutable::parse('2028-03-13 18:00 UTC'));
     $owner = User::factory()->create();
     $category = Category::factory()->for($owner, 'owner')->create(['name' => 'Supplies']);
-    $this->actingAs($owner)->post('/yearly-payments', ['name' => 'Studio pass', 'amount' => '120', 'currency' => 'PEN', 'frequency' => 'monthly', 'first_due_on' => '2028-03-18', 'category_id' => $category->id])->assertSessionHasNoErrors();
-    visit('/yearly-payments')->resize(1360, 860)
+    $this->actingAs($owner)->post('/recurring-expenses', ['name' => 'Studio pass', 'amount' => '120', 'currency' => 'PEN', 'frequency' => 'monthly', 'first_due_on' => '2028-03-18', 'category_id' => $category->id])->assertSessionHasNoErrors();
+    visit('/recurring-expenses')->resize(1360, 860)
         ->click('[aria-label="Actions for Studio pass"]')->click('Link to debt')
         ->assertSelected('#plan-mode', 'link')->assertValue('#debt-name', 'Studio pass')
         ->fill('#debt-opening', '360.00')->click('[role="dialog"] button[type="submit"]')
         ->assertSee('View plan · Studio pass')->assertNoJavaScriptErrors();
     visit('/budgets?month=2028-03')->resize(1360, 860)
         ->assertSee('From recurring payments')->click('[aria-label="Show budget for Supplies"]')
-        ->assertSeeIn('[data-test="budget-details"]', 'Studio pass')
+        ->assertDontSee('Studio pass')->assertSeeIn('[data-test="budget-details"]', 'S/ 120.00 reserved')
+        ->click('Planning')->assertSeeIn('[data-test="budget-details"]', 'Studio pass')
+        ->assertSeeIn('[data-test="budget-planning"]', 'View debt')
         ->click('[aria-label="Actions for Supplies"]')->click('Set limit')
         ->assertValue('#budget-amount', '120.00')->assertValue('#budget-available', '0.00')
         ->fill('#budget-available', '35')->assertValue('#budget-amount', '155.00')
         ->fill('#budget-amount', '190')->assertValue('#budget-available', '70.00')
         ->press('Save limit')->assertSee('Budget limit added.')->assertNoJavaScriptErrors();
     $this->assertDatabaseHas('budgets', ['category_id' => $category->id, 'limit_minor' => 19000]);
+});
+
+test('planning pages and searches long lists and recurring links can return to all bills', function () {
+    $this->travelTo(CarbonImmutable::parse('2028-04-03 18:00 UTC'));
+    $owner = User::factory()->create();
+    $this->actingAs($owner);
+    foreach (range(1, 8) as $i) {
+        $category = Category::factory()->for($owner, 'owner')->create(['name' => 'Activity '.$i]);
+        $plan = RecurringExpense::factory()->for($owner, 'owner')->create([
+            'name' => 'Membership '.$i, 'frequency' => 'monthly', 'first_due_on' => '2028-04-1'.$i,
+            'currency' => 'PEN', 'category_id' => $category->id, 'amount_minor' => 2600, 'occurrence_count' => 1,
+            'is_active' => true,
+        ]);
+    }
+
+    visit('/budgets?month=2028-04')->resize(1360, 860)
+        ->assertSeeIn('[data-test="budget-details"]', 'S/ 208.00 reserved')->assertDontSee('Membership 1')
+        ->click('Planning')->assertSee('Membership 1')->assertDontSee('Membership 8')
+        ->assertSeeIn('[data-test="budget-planning"]', '1–5 of 8')
+        ->screenshot(filename: 'budgets-payments')
+        ->click('[aria-label="Next payments"]')->assertSee('Membership 8')->assertDontSee('Membership 1')
+        ->fill('[aria-label="Search payments"]', 'membership 2')->assertSee('Membership 2')->assertDontSee('Membership 8')
+        ->click('[role="tab"]:has-text("Groups")')
+        ->assertScript('document.querySelectorAll(\'[data-test="budget-planning"] select\').length === 5')
+        ->click('[aria-label="Next categories"]')->assertVisible('select[aria-label="Group for Activity 8"]')
+        ->fill('[aria-label="Search categories"]', 'Activity 1')->assertVisible('select[aria-label="Group for Activity 1"]')
+        ->assertMissing('select[aria-label="Group for Activity 8"]')
+        ->resize(390, 844)->assertScript('document.documentElement.scrollWidth <= window.innerWidth')
+        ->click('[role="tab"]:has-text("Payments")')->fill('[aria-label="Search payments"]', 'Membership 8')
+        ->screenshot(filename: 'budgets-payments-mobile')
+        ->assertScript('document.documentElement.scrollWidth <= window.innerWidth')
+        ->click('a:has-text("Membership 8")')
+        ->assertPathIs('/recurring-expenses')->assertQueryStringHas('plan', (string) $plan->id)
+        ->assertSeeIn('[data-test="bill-filter"]', 'Membership 8')->assertDontSee('Membership 1')
+        ->assertScript('document.documentElement.scrollWidth <= window.innerWidth')
+        ->assertScript('document.querySelector(`[data-test=bill-filter]`).getBoundingClientRect().bottom <= window.innerHeight')
+        ->assertSeeIn('[role="tab"]:has-text("Bills")', '1')
+        ->click('Clear filter')->assertQueryStringMissing('plan')->assertQueryStringHas('tab', 'bills')
+        ->assertMissing('[data-test="bill-filter"]')->assertSee('Membership 1')->assertSee('Membership 8')
+        ->assertSeeIn('[role="tab"]:has-text("Bills")', '8')->assertNoJavaScriptErrors();
+
+    visit('/recurring-expenses?plan=unavailable')
+        ->assertSee('This recurring expense is unavailable.')->assertDontSee('Membership 1')
+        ->click('Clear filter')->assertSee('Membership 1')->assertNoJavaScriptErrors();
 });

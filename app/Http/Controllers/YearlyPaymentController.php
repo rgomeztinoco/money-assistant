@@ -13,6 +13,11 @@ use Inertia\Response;
 
 class YearlyPaymentController extends Controller
 {
+    public function legacy(Request $request): RedirectResponse
+    {
+        return to_route('yearly_payments.index', $request->query(), 301);
+    }
+
     public function index(Request $request, ReadRecurringPlan $plan): Response
     {
         return Inertia::render('yearly-payments/index', $plan->handle($request->user()));
