@@ -44,6 +44,7 @@ Route::middleware(['auth'])->group(function () {
     Route::get('debts/{debt}/transactions', [DebtController::class, 'transactions'])->name('debts.transactions');
     Route::resource('debts', DebtController::class)->only(['index', 'store', 'show', 'update']);
     Route::get('yearly-payments', [YearlyPaymentController::class, 'legacy']);
+    Route::get('recurring-expenses/{yearly_payment}/matches', [YearlyPaymentController::class, 'matches'])->name('yearly_payments.matches');
     Route::put('recurring-expenses/{yearly_payment}/occurrences', RecurringOccurrenceController::class)->name('yearly_payments.occurrences.update');
     Route::put('recurring-expenses/planning-rate', [PlanningExchangeRateController::class, 'update'])->name('yearly_payments.planning_rate.update');
     Route::put('recurring-expenses/{yearly_payment}/state', [YearlyPaymentStateController::class, 'update'])->name('yearly_payments.state.update');

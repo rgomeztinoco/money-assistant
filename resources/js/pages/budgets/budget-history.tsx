@@ -24,10 +24,12 @@ function historyLabel(period: ReportingPeriod) {
 
 export function BudgetHistory({
     amounts,
+    outside,
     currency,
     period,
 }: {
-    amounts: CategoryReport;
+    amounts: Pick<CategoryReport, 'history'>;
+    outside?: boolean;
     currency: Currency;
     period: ReportingPeriod;
 }) {
@@ -45,9 +47,11 @@ export function BudgetHistory({
         }),
     );
     const config = {
-        budget: { label: 'Budget', color: 'var(--muted-foreground)' },
+        ...(!outside && {
+            budget: { label: 'Budget', color: 'var(--muted-foreground)' },
+        }),
         actual: {
-            label: 'Actual',
+            label: outside ? 'Outside' : 'Actual',
             color: currencyColors[currency],
         },
     };
@@ -79,7 +83,11 @@ export function BudgetHistory({
                     {Object.entries(config).map(([key, series]) => (
                         <span
                             key={key}
-                            className="flex items-center justify-end gap-1.5"
+                            className={
+                                outside
+                                    ? 'col-start-4 text-right'
+                                    : 'flex items-center justify-end gap-1.5'
+                            }
                         >
                             <span
                                 className="size-2.5 rounded-[2px]"
@@ -140,11 +148,19 @@ export function BudgetHistory({
                                     {formatReportingPeriod(period)}
                                 </span>
                             </dt>
-                            <dd className="col-start-3 text-right wrap-anywhere">
-                                <span className="sr-only">Budget </span>
-                                {budgetLabel}
-                            </dd>
-                            <dd className="text-right font-medium wrap-anywhere text-foreground">
+                            {!outside && (
+                                <dd className="col-start-3 text-right wrap-anywhere">
+                                    <span className="sr-only">Budget </span>
+                                    {budgetLabel}
+                                </dd>
+                            )}
+                            <dd
+                                className={
+                                    outside
+                                        ? 'col-start-4 text-right font-medium'
+                                        : 'text-right font-medium wrap-anywhere text-foreground'
+                                }
+                            >
                                 <span className="sr-only">Actual </span>
                                 {actualLabel}
                             </dd>

@@ -5,7 +5,7 @@ import {
     Landmark,
     PiggyBank,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import {
     CartesianGrid,
     Line,
@@ -58,6 +58,10 @@ import type {
     ReportingPeriod,
     ReportingPeriodSelection,
 } from '@/types';
+import type { ChartAmounts } from './budgets/budget-overview';
+import { BudgetChart } from './budgets/budget-overview';
+import type { SpendingTotals } from './budgets/outside-spending';
+import { SpendingSummary } from './budgets/outside-spending';
 
 type Period = ReportingPeriod;
 
@@ -129,14 +133,14 @@ type HomeProps = {
         PEN: DebtSummaryAmounts;
         USD: DebtSummaryAmounts;
     };
-    budget_snapshots: {
-        currency: Currency;
-        actual_minor: string;
-        planned_minor: string;
-        available_minor: string | null;
-        limit_minor: string | null;
-        categories: { name: string; available_minor: string }[];
-    }[];
+    budget_snapshots: (SpendingTotals &
+        ChartAmounts & {
+            currency: Currency;
+            unpaid_minor: string;
+            planned_minor: string;
+            available_minor: string | null;
+            categories: { name: string; available_minor: string }[];
+        })[];
     upcoming_bills: {
         plan_id: number;
         name: string;
@@ -547,13 +551,7 @@ function ReviewPrompt({ briefing }: { briefing: Briefing }) {
     );
 }
 
-function BudgetPanel({
-    props,
-    briefings,
-}: {
-    props: HomeProps;
-    briefings: Briefing[];
-}) {
+function useBudget(props: HomeProps, briefings: Briefing[]) {
     const [choice, setChoice] = useState<string | null>(null);
     const budgets = props.budget_snapshots;
     const budget =
@@ -561,6 +559,43 @@ function BudgetPanel({
         budgets.find((b) => b.limit_minor !== null) ??
         budgets.find((b) => b.currency === briefings[0]?.currency) ??
         budgets[0];
+
+    return { budget, budgets, setChoice };
+}
+
+function BudgetCurrencies({
+    selection,
+}: {
+    selection: ReturnType<typeof useBudget>;
+}) {
+    const { budget, budgets, setChoice } = selection;
+
+    return budgets.length > 1 ? (
+        <Tabs value={budget.currency} onValueChange={setChoice}>
+            <TabsList aria-label="Budget currency">
+                {budgets.map((item) => (
+                    <TabsTrigger key={item.currency} value={item.currency}>
+                        {item.currency}
+                    </TabsTrigger>
+                ))}
+            </TabsList>
+        </Tabs>
+    ) : null;
+}
+
+function BudgetPanel({
+    props,
+    briefings,
+    selection,
+}: {
+    props: HomeProps;
+    briefings: Briefing[];
+    selection: ReturnType<typeof useBudget>;
+}) {
+    const { budget } = selection;
+    const over = budget.categories.filter(
+        (c) => BigInt(c.available_minor) < 0n,
+    ).length;
     const { currency } = budget;
     const limit = BigInt(budget.limit_minor ?? 0);
     const available = BigInt(budget.available_minor ?? 0);
@@ -575,9 +610,6 @@ function BudgetPanel({
                   ),
               )
             : 0;
-    const actual = briefings.find((b) => b.currency === currency)?.summary
-        .net_spending_minor;
-    const outside = BigInt(actual ?? 0) - BigInt(budget.actual_minor);
     const bills = props.upcoming_bills.filter((b) => b.currency === currency);
 
     return (
@@ -587,20 +619,7 @@ function BudgetPanel({
         >
             <CardHeader className="flex-row flex-wrap items-center justify-between gap-2 px-5">
                 <CardTitle>Budget</CardTitle>
-                {budgets.length > 1 && (
-                    <Tabs value={currency} onValueChange={setChoice}>
-                        <TabsList aria-label="Budget currency">
-                            {budgets.map((b) => (
-                                <TabsTrigger
-                                    key={b.currency}
-                                    value={b.currency}
-                                >
-                                    {b.currency}
-                                </TabsTrigger>
-                            ))}
-                        </TabsList>
-                    </Tabs>
-                )}
+                <BudgetCurrencies selection={selection} />
                 <Link
                     className="flex items-center gap-1 text-sm font-medium hover:underline"
                     href={budgetsIndex({
@@ -616,7 +635,7 @@ function BudgetPanel({
             <CardContent className="grid min-h-0 gap-4 overflow-auto px-5">
                 {budget.available_minor === null ? (
                     <p className="type-subtitle">
-                        Set a {currency} limit to see how much is available.
+                        No budget configured for {currency}.
                     </p>
                 ) : (
                     <section className="grid gap-2">
@@ -633,7 +652,11 @@ function BudgetPanel({
                                         available < 0n ? -available : available,
                                     ),
                                 )}{' '}
-                                {available < 0n ? 'over' : 'left'}
+                                {available < 0n
+                                    ? 'over'
+                                    : props.period.date_to < props.today
+                                      ? 'under budget'
+                                      : 'left'}
                             </h3>
                             <span className="type-meta">
                                 of {money(String(limit))}
@@ -660,60 +683,64 @@ function BudgetPanel({
                         </div>
                         <div className="flex flex-wrap justify-between gap-1 type-subtitle">
                             <span>{money(budget.actual_minor)} spent</span>
-                            <span>{money(budget.planned_minor)} planned</span>
-                        </div>
-                        <div className="divide-y border-y">
-                            {budget.categories
-                                .slice(
-                                    0,
-                                    Math.max(
-                                        3,
-                                        budget.categories.filter(
-                                            (c) =>
-                                                BigInt(c.available_minor) < 0n,
-                                        ).length,
-                                    ),
+                            {props.period.date_to < props.today ? (
+                                budget.unpaid_minor !== '0' && (
+                                    <span>
+                                        {money(budget.unpaid_minor)} unpaid at
+                                        close
+                                    </span>
                                 )
-                                .map((c) => {
-                                    const left = BigInt(c.available_minor);
-
-                                    return (
-                                        <div
-                                            key={c.name}
-                                            className="flex items-center justify-between gap-3 py-2 text-sm"
-                                        >
-                                            <span
-                                                className="truncate font-medium"
-                                                title={c.name}
-                                            >
-                                                {c.name}
-                                            </span>
-                                            <span
-                                                className={
-                                                    left < 0n
-                                                        ? 'shrink-0 font-semibold text-destructive'
-                                                        : 'shrink-0 text-muted-foreground'
-                                                }
-                                            >
-                                                {money(
-                                                    String(
-                                                        left < 0n
-                                                            ? -left
-                                                            : left,
-                                                    ),
-                                                )}{' '}
-                                                {left < 0n ? 'over' : 'left'}
-                                            </span>
-                                        </div>
-                                    );
-                                })}
+                            ) : (
+                                <span>
+                                    {money(budget.planned_minor)} reserved
+                                </span>
+                            )}
                         </div>
-                        {outside > 0n && (
-                            <p className="type-meta">
-                                {money(String(outside))} spent outside budgets
+                        {over > 0 && (
+                            <p className="type-meta text-destructive">
+                                {over} {over === 1 ? 'category' : 'categories'}{' '}
+                                over limit
                             </p>
                         )}
                     </section>
+                )}
+                <SpendingSummary
+                    amounts={budget}
+                    currency={currency}
+                    period={props.period}
+                />
+                {budget.categories.length > 0 && (
+                    <div className="divide-y border-y">
+                        {budget.categories.slice(0, 3).map((c) => {
+                            const left = BigInt(c.available_minor);
+
+                            return (
+                                <div
+                                    key={c.name}
+                                    className="flex items-center justify-between gap-3 py-2 text-sm"
+                                >
+                                    <span
+                                        className="truncate font-medium"
+                                        title={c.name}
+                                    >
+                                        {c.name}
+                                    </span>
+                                    <span
+                                        className={
+                                            left < 0n
+                                                ? 'shrink-0 font-semibold text-destructive'
+                                                : 'shrink-0 text-muted-foreground'
+                                        }
+                                    >
+                                        {money(
+                                            String(left < 0n ? -left : left),
+                                        )}{' '}
+                                        {left < 0n ? 'over' : 'left'}
+                                    </span>
+                                </div>
+                            );
+                        })}
+                    </div>
                 )}
                 <section className="grid gap-2" data-test="home-upcoming">
                     <div className="flex flex-wrap items-center justify-between gap-1">
@@ -774,7 +801,14 @@ function BudgetPanel({
     );
 }
 
+function subscribeChart(notify: () => void) {
+    window.addEventListener('home-spending-chart', notify);
+
+    return () => window.removeEventListener('home-spending-chart', notify);
+}
+
 function HomeBriefing({
+    selection,
     briefings,
     today,
     debtSummary,
@@ -783,10 +817,16 @@ function HomeBriefing({
 }: {
     briefings: Briefing[];
     today: string;
+    selection: ReturnType<typeof useBudget>;
     debtSummary: HomeProps['debt_summary'];
     currencyFilter: Currency | null;
     props: HomeProps;
 }) {
+    const mode = useSyncExternalStore(
+        subscribeChart,
+        () => sessionStorage.getItem('home-spending-chart') ?? 'all',
+        () => 'all',
+    );
     const primary = briefings[0];
     const pulse = primary?.pulse;
 
@@ -840,38 +880,86 @@ function HomeBriefing({
                     <SpendingSnapshot briefings={briefings} />
 
                     <section className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
-                        <div className="flex flex-wrap items-start justify-between gap-3">
-                            <div>
-                                <h3 className="type-section-title">
-                                    Cumulative Net Spending
-                                </h3>
-                                <p className="type-subtitle">
-                                    {formatReportingPeriod(primary.period)}{' '}
-                                    compared with{' '}
-                                    {formatDateRange(
-                                        pulse.previous_period.date_from,
-                                        pulse.previous_period.date_to,
-                                    )}
-                                </p>
-                            </div>
-                            <div className="flex flex-wrap gap-2">
-                                {briefings.map((briefing) => (
-                                    <Badge
-                                        key={briefing.currency}
-                                        variant="outline"
-                                    >
-                                        {briefings.length > 1 &&
-                                            `${briefing.currency} · `}
-                                        {percentageChangeLabel(briefing)} vs
-                                        previous
-                                    </Badge>
-                                ))}
-                            </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <Tabs
+                                value={mode}
+                                onValueChange={(value) => {
+                                    sessionStorage.setItem(
+                                        'home-spending-chart',
+                                        value,
+                                    );
+                                    window.dispatchEvent(
+                                        new Event('home-spending-chart'),
+                                    );
+                                }}
+                            >
+                                <TabsList aria-label="Spending chart">
+                                    <TabsTrigger value="all">
+                                        All spending
+                                    </TabsTrigger>
+                                    <TabsTrigger value="budgeted">
+                                        Budgeted
+                                    </TabsTrigger>
+                                </TabsList>
+                            </Tabs>
+                            {mode === 'budgeted' && (
+                                <BudgetCurrencies selection={selection} />
+                            )}
                         </div>
-                        <SpendingComparisonChart
-                            briefings={briefings}
-                            today={today}
-                        />
+                        {mode === 'budgeted' ? (
+                            selection.budget.limit_minor === null ? (
+                                <p className="type-subtitle">
+                                    No budget configured for{' '}
+                                    {selection.budget.currency}.
+                                </p>
+                            ) : (
+                                <BudgetChart
+                                    amounts={selection.budget}
+                                    currency={selection.budget.currency}
+                                    period={props.period}
+                                    today={today}
+                                />
+                            )
+                        ) : (
+                            <>
+                                <div className="flex flex-wrap items-start justify-between gap-3">
+                                    <div>
+                                        <h3 className="type-section-title">
+                                            Cumulative Net Spending
+                                        </h3>
+                                        <p className="type-subtitle">
+                                            {formatReportingPeriod(
+                                                primary.period,
+                                            )}{' '}
+                                            compared with{' '}
+                                            {formatDateRange(
+                                                pulse.previous_period.date_from,
+                                                pulse.previous_period.date_to,
+                                            )}
+                                        </p>
+                                    </div>
+                                    <div className="flex flex-wrap gap-2">
+                                        {briefings.map((briefing) => (
+                                            <Badge
+                                                key={briefing.currency}
+                                                variant="outline"
+                                            >
+                                                {briefings.length > 1 &&
+                                                    `${briefing.currency} · `}
+                                                {percentageChangeLabel(
+                                                    briefing,
+                                                )}{' '}
+                                                vs previous
+                                            </Badge>
+                                        ))}
+                                    </div>
+                                </div>
+                                <SpendingComparisonChart
+                                    briefings={briefings}
+                                    today={today}
+                                />
+                            </>
+                        )}
                     </section>
                 </CardContent>
                 {briefings[0] !== undefined && (
@@ -910,7 +998,11 @@ function HomeBriefing({
                 )}
             </Card>
 
-            <BudgetPanel props={props} briefings={briefings} />
+            <BudgetPanel
+                props={props}
+                briefings={briefings}
+                selection={selection}
+            />
             <HomeDebtSummary
                 summary={debtSummary}
                 currencyFilter={currencyFilter}
@@ -1078,6 +1170,8 @@ export default function Home(props: HomeProps) {
         (briefing): briefing is Briefing => briefing !== null,
     );
 
+    const selection = useBudget(props, briefings);
+
     return (
         <>
             <Head title="Home" />
@@ -1092,11 +1186,16 @@ export default function Home(props: HomeProps) {
                                 summary={props.debt_summary}
                                 currencyFilter={props.currency_filter}
                             />
-                            <BudgetPanel props={props} briefings={briefings} />
+                            <BudgetPanel
+                                props={props}
+                                briefings={briefings}
+                                selection={selection}
+                            />
                         </div>
                     </div>
                 ) : (
                     <HomeBriefing
+                        selection={selection}
                         briefings={briefings}
                         today={props.today}
                         debtSummary={props.debt_summary}

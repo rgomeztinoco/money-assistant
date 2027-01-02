@@ -1,5 +1,5 @@
-import { Head, Link } from '@inertiajs/react';
-import { ChevronDown, ChevronUp, ListFilter, Plus, Wallet } from 'lucide-react';
+import { Head, Link, usePage } from '@inertiajs/react';
+import { ListFilter, Plus, Wallet } from 'lucide-react';
 import { useRef, useState } from 'react';
 import type { CategoryPickerOption } from '@/components/category-picker';
 import { CurrencyFilter } from '@/components/currency-filter';
@@ -14,6 +14,7 @@ import {
     EmptyMedia,
     EmptyTitle,
 } from '@/components/ui/empty';
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { formatReportingPeriod } from '@/lib/date-presentation';
 import { reportingQuery, reportingSelection } from '@/lib/reporting-query';
 import { index as budgetsIndex } from '@/routes/budgets';
@@ -29,8 +30,14 @@ import type {
 import { BudgetTable } from './budget-table';
 
 import type { Commitment, EditorMonths } from './commitments';
+import type { OutsideCategory, SpendingTotals } from './outside-spending';
+import { OutsideDetails, OutsideList } from './outside-spending';
 
 export type BudgetAmounts = {
+    expected_minor: string;
+    matched_minor: string;
+    unpaid_minor: string;
+    coverage_percent?: number | null;
     commitments: Commitment[];
     limit_minor: string | null;
     actual_minor: string;
@@ -47,7 +54,7 @@ export type BudgetAmounts = {
 };
 
 export type CategoryReport = BudgetAmounts & {
-    uncovered_minor?: string | null;
+    transactions?: OutsideCategory['transactions'] | null;
     category: { id: number; path: string };
     history: {
         period: ReportingPeriod;
@@ -81,8 +88,12 @@ type BudgetsProps = {
     currency: Currency;
     period: ReportingPeriod;
     today: string;
-    summary: BudgetAmounts;
-    unbudgeted: CategoryReport[];
+    summary: BudgetAmounts &
+        SpendingTotals & {
+            outside: OutsideCategory[];
+            outside_history: CategoryReport['history'];
+        };
+
     group_options: GroupOption[];
     budgets: Budget[];
     category_options: CategoryPickerOption[];
@@ -98,18 +109,25 @@ export default function Budgets({
     summary,
     budgets,
     category_options,
-    unbudgeted,
     group_options,
 }: BudgetsProps) {
     const [editing, setEditing] = useState<{
         budget: Budget | null;
         categoryId?: number;
+        month?: string;
     } | null>(null);
     const [removing, setRemoving] = useState<Budget | null>(null);
     const [selectedCategoryId, setSelectedCategoryId] = useState<number | null>(
         null,
     );
-    const [showAll, setShowAll] = useState(false);
+    const { url } = usePage();
+    const [outside, setOutside] = useState(
+        new URL(url, 'https://local').searchParams.get('view') === 'outside',
+    );
+    function switchView(view: string) {
+        setSelectedCategoryId(null);
+        setOutside(view === 'outside');
+    }
     const [overOnly, setOverOnly] = useState(false);
     const details = useRef<HTMLDivElement>(null);
     const periodLabel = formatReportingPeriod(period);
@@ -121,17 +139,11 @@ export default function Budgets({
     );
     const filtered = overOnly && over.length > 0;
     const visible = filtered ? over : budgets;
-    const categoriesWithActivity = unbudgeted.filter(
-        (row) => row.uncovered_minor != null,
-    );
-    const withoutLimits = filtered
-        ? []
-        : showAll
-          ? unbudgeted
-          : categoriesWithActivity;
-    const showDetails = visible.length > 0 || withoutLimits.length > 0;
-    const selected = [...visible, ...withoutLimits].find(
+    const selected = visible.find(
         (row) => row.category.id === selectedCategoryId,
+    );
+    const outsideCategory = summary.outside.find(
+        (row) => row.category_id === selectedCategoryId,
     );
 
     function selectCategory(categoryId: number) {
@@ -172,7 +184,7 @@ export default function Budgets({
                             })
                         }
                     />
-                    {over.length > 0 && (
+                    {!outside && over.length > 0 && (
                         <Button
                             size="sm"
                             variant={filtered ? 'secondary' : 'outline'}
@@ -193,16 +205,25 @@ export default function Budgets({
                             className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b p-4"
                             data-test="budget-limits-header"
                         >
-                            <div className="flex items-center gap-2">
-                                <h2 className="type-section-title">
-                                    Category limits
-                                </h2>
-                                {budgets.length > 0 && (
-                                    <Badge variant="secondary">
-                                        {visible.length}
-                                    </Badge>
-                                )}
-                            </div>
+                            <Tabs
+                                value={outside ? 'outside' : 'budgets'}
+                                onValueChange={switchView}
+                            >
+                                <TabsList aria-label="Spending categories">
+                                    <TabsTrigger value="budgets">
+                                        Budgets{' '}
+                                        <span className="type-meta">
+                                            {visible.length}
+                                        </span>
+                                    </TabsTrigger>
+                                    <TabsTrigger value="outside">
+                                        Outside{' '}
+                                        <span className="type-meta">
+                                            {summary.outside.length}
+                                        </span>
+                                    </TabsTrigger>
+                                </TabsList>
+                            </Tabs>
                             <Button
                                 variant="outline"
                                 disabled={category_options.length === 0}
@@ -211,18 +232,37 @@ export default function Budgets({
                                 <Plus /> Add limit
                             </Button>
                         </div>
-                        {showDetails ? (
+                        {outside ? (
+                            <OutsideList
+                                items={summary.outside}
+                                selected={outsideCategory}
+                                currency={currency}
+                                onSelect={selectCategory}
+                                options={classifications}
+                                onAdd={(item) =>
+                                    setEditing({
+                                        budget:
+                                            budgets.find(
+                                                (row) =>
+                                                    row.category.id ===
+                                                    item.category_id,
+                                            ) ?? null,
+                                        categoryId: item.category_id,
+                                        month: item.transactions[0].date.slice(
+                                            0,
+                                            7,
+                                        ),
+                                    })
+                                }
+                            />
+                        ) : visible.length ? (
                             <BudgetTable
                                 budgets={visible}
-                                unbudgeted={withoutLimits}
                                 currency={currency}
                                 selectedId={selectedCategoryId}
                                 onSelect={selectCategory}
                                 onEdit={(budget) => setEditing({ budget })}
                                 onRemove={setRemoving}
-                                onAdd={(categoryId) =>
-                                    setEditing({ budget: null, categoryId })
-                                }
                             />
                         ) : (
                             <Empty>
@@ -231,11 +271,20 @@ export default function Budgets({
                                         <Wallet />
                                     </EmptyMedia>
                                     <EmptyTitle>
-                                        No limits for {periodLabel} in{' '}
-                                        {currency}
+                                        No budget configured for {periodLabel}{' '}
+                                        in {currency}
                                     </EmptyTitle>
                                     <EmptyDescription>
-                                        {category_options.length === 0 ? (
+                                        {summary.outside.length > 0 ? (
+                                            <Button
+                                                variant="link"
+                                                onClick={() =>
+                                                    switchView('outside')
+                                                }
+                                            >
+                                                See spending by category
+                                            </Button>
+                                        ) : category_options.length === 0 ? (
                                             <>
                                                 <Link href={categoriesIndex()}>
                                                     Create a Category
@@ -249,31 +298,6 @@ export default function Budgets({
                                 </EmptyHeader>
                             </Empty>
                         )}
-                        {!filtered &&
-                            categoriesWithActivity.length <
-                                unbudgeted.length && (
-                                <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    className="shrink-0 rounded-none border-t"
-                                    aria-expanded={showAll}
-                                    onClick={() => {
-                                        if (
-                                            showAll &&
-                                            selected?.daily.length === 0
-                                        ) {
-                                            setSelectedCategoryId(null);
-                                        }
-
-                                        setShowAll(!showAll);
-                                    }}
-                                >
-                                    {showAll ? <ChevronUp /> : <ChevronDown />}
-                                    {showAll
-                                        ? 'Hide categories without activity'
-                                        : 'Show all categories'}
-                                </Button>
-                            )}
                     </Card>
 
                     <div
@@ -281,17 +305,29 @@ export default function Budgets({
                         className="min-h-0 min-w-0 xl:h-full"
                         aria-live="polite"
                     >
-                        <BudgetDetails
-                            selected={selected}
-                            summary={summary}
-                            currency={currency}
-                            period={period}
-                            today={today}
-                            budgets={budgets}
-                            classifications={classifications}
-                            groupOptions={group_options}
-                            onClear={() => setSelectedCategoryId(null)}
-                        />
+                        {outside ? (
+                            <OutsideDetails
+                                selected={outsideCategory}
+                                amount={summary.outside_minor}
+                                history={summary.outside_history}
+                                currency={currency}
+                                period={period}
+                                onClear={() => setSelectedCategoryId(null)}
+                            />
+                        ) : (
+                            <BudgetDetails
+                                onOutside={() => switchView('outside')}
+                                selected={selected}
+                                summary={summary}
+                                currency={currency}
+                                period={period}
+                                today={today}
+                                budgets={budgets}
+                                classifications={classifications}
+                                groupOptions={group_options}
+                                onClear={() => setSelectedCategoryId(null)}
+                            />
+                        )}
                     </div>
                 </div>
 
@@ -300,7 +336,7 @@ export default function Budgets({
                         editorMonths={editor_months}
                         budget={editing.budget}
                         categoryId={editing.categoryId}
-                        month={month}
+                        month={editing.month ?? month}
                         months={months}
                         currency={currency}
                         options={category_options}

@@ -14,6 +14,8 @@ import { BudgetOverview } from './budget-overview';
 import { BudgetPlanning } from './budget-planning';
 import type { Classification, GroupOption } from './budget-planning';
 import { currencyColors } from './currency-colors';
+import type { SpendingTotals } from './outside-spending';
+import { BudgetTransactions, SpendingSummary } from './outside-spending';
 import type { Budget, BudgetAmounts, CategoryReport } from './index';
 
 export function BudgetProgress({
@@ -31,6 +33,7 @@ export function BudgetProgress({
 
     const spent = BigInt(amounts.actual_minor);
     const limit = BigInt(amounts.limit_minor);
+    const reserved = BigInt(amounts.planned_minor);
 
     return (
         <Progress.Root
@@ -47,9 +50,9 @@ export function BudgetProgress({
             aria-label={`Limit used for ${label}`}
             aria-valuetext={`${formatMinorUnits(amounts.actual_minor, currency)} of ${formatMinorUnits(amounts.limit_minor, currency)}`}
         >
-            <Progress.Track className="h-1.5 overflow-hidden rounded-full bg-muted">
+            <Progress.Track className="flex h-1.5 overflow-hidden rounded-full bg-muted">
                 <Progress.Indicator
-                    className="rounded-full"
+                    className="shrink-0 rounded-full"
                     style={{
                         backgroundColor:
                             spent > limit
@@ -57,6 +60,23 @@ export function BudgetProgress({
                                 : currencyColors[currency],
                     }}
                 />
+                {reserved > 0n && limit > 0n && (
+                    <span
+                        aria-hidden
+                        className="shrink-0"
+                        style={{
+                            width:
+                                Math.min(
+                                    100,
+                                    Number((reserved * 1000n) / limit) / 10,
+                                ) + '%',
+                            background:
+                                'repeating-linear-gradient(-45deg,' +
+                                currencyColors[currency] +
+                                ' 0 2px,transparent 2px 4px)',
+                        }}
+                    />
+                )}
             </Progress.Track>
         </Progress.Root>
     );
@@ -69,13 +89,15 @@ export function BudgetDetails({
     period,
     today,
     onClear,
+    onOutside,
     budgets,
     classifications,
     groupOptions,
 }: {
     selected: CategoryReport | undefined;
     groupOptions: GroupOption[];
-    summary: BudgetAmounts;
+    summary: BudgetAmounts & SpendingTotals;
+    onOutside: () => void;
     currency: Currency;
     period: ReportingPeriod;
     today: string;
@@ -86,9 +108,7 @@ export function BudgetDetails({
     const amounts = selected ?? summary;
     const title =
         selected?.category.path ??
-        (summary.limit_minor === null
-            ? 'Spending in active categories'
-            : 'All budgets');
+        (summary.limit_minor === null ? 'No budget configured' : 'All budgets');
 
     return (
         <Card
@@ -135,10 +155,38 @@ export function BudgetDetails({
                     <BudgetOverview
                         amounts={amounts}
                         title={title}
+                        summary={
+                            !selected && (
+                                <SpendingSummary
+                                    amounts={summary}
+                                    currency={currency}
+                                    period={period}
+                                    onOutside={onOutside}
+                                />
+                            )
+                        }
                         period={period}
                         today={today}
                         currency={currency}
                     />
+                    {selected?.transactions && (
+                        <div className="grid gap-2 border-t pt-3">
+                            <h3 className="type-section-title">
+                                Transactions in budgeted months
+                            </h3>
+                            {selected.transactions.length ? (
+                                <BudgetTransactions
+                                    key={selected.category.id}
+                                    items={selected.transactions}
+                                    currency={currency}
+                                />
+                            ) : (
+                                <p className="type-subtitle">
+                                    No spending in budgeted months.
+                                </p>
+                            )}
+                        </div>
+                    )}
                     {selected && (
                         <Button asChild variant="outline" className="shrink-0">
                             <Link
@@ -152,7 +200,10 @@ export function BudgetDetails({
                                     },
                                 })}
                             >
-                                View in Breakdown <ArrowRight />
+                                {selected.transactions
+                                    ? 'View full period in Breakdown'
+                                    : 'View in Breakdown'}{' '}
+                                <ArrowRight />
                             </Link>
                         </Button>
                     )}

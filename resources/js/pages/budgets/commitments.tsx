@@ -8,6 +8,8 @@ import { PlanningList } from './planning-list';
 
 export type Commitment = {
     plan_id: number;
+    unpaid_at_close?: boolean;
+    outside?: boolean;
     debt_id: number | null;
     name: string;
     due_on: string;
@@ -16,11 +18,15 @@ export type Commitment = {
     installment: number | null;
     count: number | null;
     amount_minor: string;
+    expected_minor: string;
 };
 
 export type EditorMonths = Record<
     number,
-    Record<string, { actual_minor: string; commitments: Commitment[] }>
+    Record<
+        string,
+        { closed: boolean; actual_minor: string; commitments: Commitment[] }
+    >
 >;
 
 export function Commitments({
@@ -72,6 +78,7 @@ export function Commitments({
                                               ' · '
                                             : ''}
                                         Due {formatContextualDate(item.due_on)}
+                                        {item.outside && ' · Outside budget'}
                                         {item.debt_id && (
                                             <>
                                                 {' '}
@@ -87,7 +94,9 @@ export function Commitments({
                                             </>
                                         )}
                                         {item.status === 'paid' &&
-                                            ' · Paid ' +
+                                            (item.date > item.due_on
+                                                ? ' · Paid late '
+                                                : ' · Paid ') +
                                                 formatContextualDate(item.date)}
                                     </div>
                                 </div>
@@ -96,6 +105,17 @@ export function Commitments({
                                         item.amount_minor,
                                         currency,
                                     )}
+                                    {item.status === 'paid' &&
+                                        item.expected_minor !==
+                                            item.amount_minor && (
+                                            <div className="type-meta">
+                                                Expected{' '}
+                                                {formatMinorUnits(
+                                                    item.expected_minor,
+                                                    currency,
+                                                )}
+                                            </div>
+                                        )}
                                     {item.status !== 'paid' && (
                                         <div
                                             className={
@@ -106,7 +126,9 @@ export function Commitments({
                                         >
                                             {item.status === 'overdue'
                                                 ? 'Overdue'
-                                                : 'Reserved'}
+                                                : item.unpaid_at_close
+                                                  ? 'Unpaid at close'
+                                                  : 'Reserved'}
                                         </div>
                                     )}
                                 </div>

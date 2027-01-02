@@ -112,11 +112,8 @@ export function BudgetPlanning({
     currency: Currency;
 }) {
     const [saving, setSaving] = useState(false);
-    const paid = amounts.commitments.reduce(
-        (sum, item) =>
-            item.status === 'paid' ? sum + BigInt(item.amount_minor) : sum,
-        0n,
-    );
+    const other =
+        BigInt(amounts.actual_minor) - BigInt(amounts.recurring_paid_minor);
     const selected = budgets.find((row) => row.category.id === selectedId);
     const groups = Object.fromEntries(
         options.map(({ value, label }) => [
@@ -151,6 +148,15 @@ export function BudgetPlanning({
             className="min-h-0 min-w-0 flex-1 gap-3"
             data-test="budget-planning"
         >
+            {amounts.coverage_percent != null && (
+                <p className="type-subtitle">
+                    <strong className="text-foreground">
+                        Budget coverage · {amounts.coverage_percent}%
+                    </strong>{' '}
+                    of purchases before refunds, including uncategorized
+                    spending.
+                </p>
+            )}
             <TabsList
                 variant="line"
                 className="w-full shrink-0"
@@ -163,19 +169,46 @@ export function BudgetPlanning({
             <TabsContent value="payments" className="min-h-0 overflow-y-auto">
                 {amounts.commitments.length ? (
                     <div className="grid min-w-0 gap-3">
-                        <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm tabular-nums">
-                            <span>
-                                {formatMinorUnits(
-                                    amounts.planned_minor,
-                                    currency,
-                                )}{' '}
-                                reserved
-                            </span>
-                            <span className="text-muted-foreground">
-                                {formatMinorUnits(paid.toString(), currency)}{' '}
-                                paid
-                            </span>
-                        </div>
+                        <dl className="grid grid-cols-3 gap-2 rounded-lg bg-muted/60 p-3 text-sm tabular-nums">
+                            <div>
+                                <dt className="type-meta">Expected</dt>
+                                <dd className="font-semibold wrap-anywhere">
+                                    {formatMinorUnits(
+                                        amounts.expected_minor,
+                                        currency,
+                                    )}
+                                </dd>
+                            </div>
+                            <div>
+                                <dt className="type-meta">Paid</dt>
+                                <dd className="font-semibold wrap-anywhere">
+                                    {formatMinorUnits(
+                                        amounts.matched_minor,
+                                        currency,
+                                    )}
+                                </dd>
+                            </div>
+                            <div>
+                                <dt className="type-meta">Reserved</dt>
+                                <dd className="font-semibold wrap-anywhere">
+                                    {formatMinorUnits(
+                                        amounts.planned_minor,
+                                        currency,
+                                    )}
+                                </dd>
+                            </div>
+                            {other !== 0n && (
+                                <div className="col-span-3 flex flex-wrap justify-between gap-1 border-t pt-2">
+                                    <dt>Other spending</dt>
+                                    <dd className="font-medium">
+                                        {formatMinorUnits(
+                                            String(other),
+                                            currency,
+                                        )}
+                                    </dd>
+                                </div>
+                            )}
+                        </dl>
                         <Commitments
                             key={selectedId ?? 'all'}
                             items={amounts.commitments}

@@ -67,7 +67,7 @@ test('Home keeps the Pulse focused and every claim drills into Breakdown', funct
         ->assertPresent('[data-test="home-budget"]')
         ->assertPresent('[data-test="home-overview-card"] [data-test="home-coverage"]')
         ->assertSeeIn('[data-test="home-budget"] h3', 'S/ 35.00 left')
-        ->assertSee('S/ 25.00 planned')
+        ->assertSee('S/ 25.00 reserved')
         ->assertSeeIn('[data-test="home-upcoming"] > div:nth-child(2)', 'Meal delivery')
         ->assertNotPresent(
             '[data-test="home-context-bar"] [data-test="home-coverage"]',
@@ -101,6 +101,17 @@ test('Home keeps the Pulse focused and every claim drills into Breakdown', funct
 
         ->resize(1360, 850)
         ->screenshot(filename: 'home-budget-bills')
+        ->assertSeeIn('[data-test="home-budget"]', 'Uncategorized')
+        ->click('[role="tab"]:has-text("Budgeted")')
+        ->assertSee('Ideal pace')->assertSee('Forecast')->assertNotPresent('[data-test="home-spending-chart"]')
+        ->screenshot(filename: 'home-budgeted')
+        ->resize(390, 844)->assertScript('document.documentElement.scrollWidth <= window.innerWidth')
+        ->screenshot(filename: 'home-budgeted-mobile')->resize(1360, 850)
+        ->click('[data-test="home-overview-card"] [role="tab"]:has-text("USD")')
+        ->assertSeeIn('[data-test="home-budget"]', 'No budget configured for USD')
+        ->click('[data-test="home-budget"] [role="tab"]:has-text("PEN")')
+        ->refresh()->assertSee('Ideal pace')
+        ->click('[role="tab"]:has-text("All spending")')->assertPresent('[data-test="home-spending-chart"]')
         ->assertScript(<<<'JS'
             (() => {
                 const overview = document.querySelector('[data-test="home-overview-card"]').getBoundingClientRect();

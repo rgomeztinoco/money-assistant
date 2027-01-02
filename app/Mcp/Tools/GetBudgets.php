@@ -24,7 +24,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsOpenWorld;
 use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
 #[Name('get_budgets')]
-#[Description('Read category limits, groups, budget consumption, outstanding reservations and available amounts in one currency. Defaults to PEN and the current reporting month. Supply month (YYYY-MM), or period and anchor (YYYY-MM-DD), or period custom with inclusive date_from and date_to up to one year. Pass category_id to focus the summary and include 12 previous equivalent periods. A null limit means no plan. Parents include children. Use the summary to avoid double counting. All amounts are exact minor-unit strings.')]
+#[Description('Read category limits, groups, budget consumption, outstanding reservations and available amounts in one currency. Defaults to PEN and the current reporting month. Supply month (YYYY-MM), or period and anchor (YYYY-MM-DD), or period custom with inclusive date_from and date_to up to one year. Pass category_id to focus the summary and include 12 previous equivalent periods. Overall actual_minor includes covered spending only. Outside and uncategorized amounts are separate. Total includes all three, replacing financed purchases with installments. Coverage uses purchases before refunds. Closed periods report unpaid amounts separately. A null limit means no plan. Parents include children. Use the summary to avoid double counting. All amounts are exact minor-unit strings.')]
 #[IsReadOnly]
 #[IsDestructive(false)]
 #[IsIdempotent]
@@ -43,7 +43,7 @@ class GetBudgets extends Tool
         $categoryId = $filters['category_id'] ?? null;
         $categories = [];
         $summary = $report['summary'];
-        $scope = $summary['limit_minor'] === null ? 'active_categories' : 'budgeted_categories';
+        $scope = 'budgeted_categories';
 
         foreach ([...$report['budgets'], ...$report['unbudgeted']] as $row) {
             $category = $row['category'];
@@ -71,9 +71,12 @@ class GetBudgets extends Tool
         return Response::structured([
             ...Arr::only($report, ['currency', 'today', 'period']),
             'scope' => $scope,
-            'summary' => Arr::only($summary, ['limit_minor', 'actual_minor', 'remaining_minor', 'planned_minor', 'available_minor']),
+            'summary' => Arr::only($summary, ['outside_minor', 'outside_overdue_minor', 'overdue_minor', 'total_minor', 'uncategorized_minor', 'coverage_percent', 'financed_minor', 'installments_minor', 'net_spending_minor', 'unpaid_minor', 'limit_minor', 'actual_minor', 'remaining_minor', 'planned_minor', 'available_minor', 'matched_minor', 'expected_minor']),
             'categories' => $categories,
-            ...$categoryId !== null ? ['history' => $summary['history']] : [],
+            ...$categoryId !== null ? ['history' => $summary['history']] : [
+                'outside' => array_map(fn (array $item) => Arr::only($item, ['category_id', 'path', 'amount_minor']), $summary['outside']),
+                'outside_history' => $summary['outside_history'],
+            ],
         ]);
     }
 
@@ -128,12 +131,19 @@ class GetBudgets extends Tool
             'available_minor' => $schema->string()->nullable()->required(),
         ];
 
+        $history = $schema->array()->items($schema->object([
+            'period' => $period,
+            'limit_minor' => $amounts['limit_minor'],
+            'actual_minor' => $amounts['actual_minor'],
+        ])->withoutAdditionalProperties());
+
         return [
             'currency' => $schema->string()->enum(Currency::class)->required(),
             'today' => $schema->string()->required(),
             'period' => $period,
-            'scope' => $schema->string()->enum(['category', 'budgeted_categories', 'active_categories'])->required(),
-            'summary' => $schema->object($amounts)->withoutAdditionalProperties()->required(),
+            'scope' => $schema->string()->enum(['category', 'budgeted_categories'])->required(),
+            'summary' => $schema->object([...$amounts, 'coverage_percent' => $schema->integer()->nullable(),
+                ...array_fill_keys(['outside_minor', 'outside_overdue_minor', 'overdue_minor', 'total_minor', 'uncategorized_minor', 'financed_minor', 'installments_minor', 'net_spending_minor', 'unpaid_minor', 'matched_minor', 'expected_minor'], $schema->string())])->withoutAdditionalProperties()->required(),
             'categories' => $schema->array()->items($schema->object([
                 'category_id' => $schema->integer()->required(),
                 'path' => $schema->string()->required(),
@@ -142,11 +152,13 @@ class GetBudgets extends Tool
                 'archived' => $schema->boolean()->required(),
                 ...$amounts,
             ])->withoutAdditionalProperties())->required(),
-            'history' => $schema->array()->items($schema->object([
-                'period' => $period,
-                'limit_minor' => $amounts['limit_minor'],
-                'actual_minor' => $amounts['actual_minor'],
+            'outside' => $schema->array()->items($schema->object([
+                'category_id' => $schema->integer()->required(),
+                'path' => $schema->string()->required(),
+                'amount_minor' => $schema->string()->required(),
             ])->withoutAdditionalProperties()),
+            'history' => $history,
+            'outside_history' => $history,
         ];
     }
 }

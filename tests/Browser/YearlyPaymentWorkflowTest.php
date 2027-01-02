@@ -255,9 +255,13 @@ test('monthly bills can be matched, undone and moved from the recurring expenses
     visit('/recurring-expenses')->resize(1360, 830)
         ->click('Add recurring expense')->fill('#payment-name', 'Home internet')->fill('#payment-amount', '90')->fill('#payment-first', '2026-10-08')->press('Add payment')
         ->assertSee('Recurring expense added.')->click('[role="tab"]:has-text("Bills")')->assertSee('Match charge')
-        ->screenshot(filename: 'recurring-bills')->press('Match charge')->assertSee('Undo match')->assertSee('S/ 95.00')
+        ->screenshot(filename: 'recurring-bills')->press('Match charge')->assertSee('S/ 5.00 extra')->press('Confirm match')->assertSee('Undo match')->assertSee('S/ 95.00')
         ->press('Undo match')->assertSee('Match charge')->click('li:has-text("Match charge") button:has-text("Edit date or amount")')
-        ->fill('[aria-label="New due date"]', '2026-10-25')->press('Save changes')->assertDontSee('Match charge')->assertNoJavaScriptErrors();
+        ->fill('[aria-label="New due date"]', '2026-10-25')->press('Save changes')->assertDontSee('Match charge')
+        ->click('li:has-text("25 Oct") button:has-text("Find a transaction")')
+        ->click('[role="dialog"] button:has-text("Home internet")')->assertSee('17 days early')
+        ->screenshot(filename: 'review-match')->resize(390, 844)->screenshot(fullPage: false, filename: 'review-match-mobile')
+        ->press('Confirm match')->assertSee('Undo match')->assertNoJavaScriptErrors();
 });
 
 test('a paid bill remains visible with Undo when the new schedule starts next month', function () {

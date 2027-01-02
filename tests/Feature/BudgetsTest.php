@@ -48,7 +48,7 @@ test('a month without limits offers active categories with spending without crea
     $transactions = Transaction::factory()->for($owner, 'owner')->pen();
     $transactions->for($dining)->create(['occurred_on' => '2026-08-01', 'amount_minor' => 5000]);
     $transactions->refund()->for($food)->create(['occurred_on' => '2026-08-13', 'amount_minor' => 500]);
-    $transactions->for($archived)->create(['occurred_on' => '2026-08-12']);
+    $transactions->for($archived)->create(['occurred_on' => '2026-08-12', 'amount_minor' => 1000]);
     $transactions->for($food)->create(['occurred_on' => '2026-08-14']);
     $transactions->for($food)->create(['occurred_on' => '2026-07-31']);
     $transactions->usd()->for($food)->create(['occurred_on' => '2026-08-03']);
@@ -58,8 +58,8 @@ test('a month without limits offers active categories with spending without crea
         ->has('budgets', 0)
         ->where('summary.limit_minor', null)
         ->where('summary.remaining_minor', null)
-        ->where('summary.actual_minor', '4500')
-        ->where('summary.daily.12.actual_minor', '4500')
+        ->where('summary.actual_minor', '0')
+        ->where('summary.outside_minor', '5500')->where('summary.coverage_percent', null)
         ->missing('summary.history')
         ->has('unbudgeted', 3)
         ->where('unbudgeted.2.category.path', 'Unused')
@@ -120,7 +120,7 @@ test('budgeted categories show monthly and cumulative daily net spending using r
         ->has('budgets', 3)
         ->has('unbudgeted', 0)
         ->where('summary.limit_minor', '5500')
-        ->where('summary.actual_minor', '650')
+        ->where('summary.uncategorized_minor', '1100')->where('summary.actual_minor', '650')
         ->where('summary.remaining_minor', '4850')
         ->where('summary.daily.30.actual_minor', '650')
         ->where('budgets.0.category.path', 'Food')
@@ -141,7 +141,7 @@ test('budgeted categories show monthly and cumulative daily net spending using r
     $this->get('/budgets?month=2026-08&currency=PEN')->assertInertia(fn (Assert $page) => $page
         ->where('budgets.0.category.parent_budget_id', null)
         ->where('summary.limit_minor', '8000')
-        ->where('summary.actual_minor', '-5100')
+        ->where('summary.outside_minor', '5750')->where('summary.actual_minor', '-5100')
         ->where('summary.remaining_minor', '13100'));
 });
 
@@ -388,10 +388,10 @@ test('prorated totals equal the visible allocations and handle changes in parent
     $this->actingAs($owner)->get('/budgets?period=quarter&anchor=2026-01-15')->assertInertia(fn (Assert $page) => $page
         ->where('summary.limit_minor', '43000')
         ->where('summary.actual_minor', '1300')
-        ->where('budgets.0.actual_minor', '1300')
+        ->where('budgets.0.actual_minor', '400')
         ->where('budgets.1.actual_minor', '1300'));
     $this->get('/budgets?period=quarter&anchor=2026-04-15')->assertInertia(fn (Assert $page) => $page
-        ->where('budgets.0.history.11.actual_minor', '1300')
+        ->where('budgets.0.history.11.actual_minor', '400')
         ->missing('summary.history'));
     $this->get('/budgets?period=custom&date_from=2026-04-01&date_to=2026-04-01')->assertInertia(fn (Assert $page) => $page
         ->where('budgets.0.limit_minor', '333')
@@ -414,8 +414,8 @@ test('category history keeps spending separate before and after a limit is set',
 
     $this->actingAs($owner)->get('/budgets')->assertInertia(fn (Assert $page) => $page
         ->missing('summary.history')
-        ->where('summary.actual_minor', '10000')
-        ->where('budgets.0.history.11.actual_minor', '10000')
+        ->where('summary.outside_minor', '100000')->where('summary.actual_minor', '10000')
+        ->where('budgets.0.history.11.actual_minor', '0')
         ->where('budgets.0.history.11.limit_minor', null)
         ->has('unbudgeted', 1)
         ->where('unbudgeted.0.category.id', $rent->id)
@@ -452,4 +452,48 @@ test('activity in limited children is covered even after overspending and parent
     $spending->for($food)->create(['amount_minor' => 2000]);
     $this->get('/budgets')->assertInertia(fn (Assert $page) => $page
         ->where('unbudgeted.0.actual_minor', '10000')->where('unbudgeted.0.uncovered_minor', '2000'));
+});
+
+test('Budgets and Home keep outside and uncategorized spending separate even with parent limits and refunds', function () {
+    $this->travelTo(CarbonImmutable::parse('2026-09-15 12:00:00', 'America/Lima'));
+    $owner = User::factory()->create();
+    $categories = Category::factory()->for($owner, 'owner');
+    $parent = $categories->create(['name' => 'Essentials']);
+    $child = $categories->for($parent, 'parent')->create(['name' => 'Supplies']);
+    $other = $categories->create(['name' => 'Repairs']);
+    Budget::factory()->for($owner, 'owner')->create(['category_id' => $parent->id, 'month' => '2026-08', 'limit_minor' => 10000]);
+    $charges = Transaction::factory()->for($owner, 'owner')->pen()->state(['occurred_on' => '2026-08-10']);
+    $charges->for($child)->create(['amount_minor' => 7000]);
+    $charges->for($other)->create(['amount_minor' => 5000]);
+    $charges->for($other)->refund()->create(['amount_minor' => 1000]);
+    $charges->create(['amount_minor' => 1500, 'category_id' => null]);
+    $this->actingAs($owner)->get('/budgets?month=2026-08')->assertInertia(fn (Assert $page) => $page
+        ->where('summary.actual_minor', '7000')->where('summary.available_minor', '3000')
+        ->where('summary.daily.9.actual_minor', '7000')->where('summary.outside_minor', '4000')
+        ->where('summary.total_minor', '12500')->where('summary.coverage_percent', 52)
+        ->has('summary.outside', 1)->where('summary.outside.0.path', 'Repairs')->where('summary.outside.0.amount_minor', '4000')
+        ->where('summary.uncategorized_minor', '1500')->where('budgets.0.actual_minor', '7000'));
+    $this->get('/?currency=PEN&period=month&anchor=2026-08-01')->assertInertia(fn (Assert $page) => $page
+        ->where('budget_snapshots.0.actual_minor', '7000')->where('budget_snapshots.0.outside_minor', '4000')
+        ->where('budget_snapshots.0.uncategorized_minor', '1500')->where('budget_snapshots.0.available_minor', '3000'));
+});
+
+test('outside history and transactions respect the effective month even within a quarter', function () {
+    $this->travelTo(CarbonImmutable::parse('2026-04-03 12:00 UTC'));
+    $owner = User::factory()->create();
+    $food = Category::factory()->for($owner, 'owner')->create();
+    Budget::factory()->for($owner, 'owner')->create(['category_id' => $food->id, 'month' => '2026-02', 'limit_minor' => 20000]);
+    $charges = Transaction::factory()->for($owner, 'owner')->for($food)->pen();
+    foreach (['2025-12-01' => 3000, '2026-01-01' => 10000, '2026-02-01' => 15000, '2026-03-01' => 15000] as $date => $amount) {
+        $charges->create(['occurred_on' => $date, 'amount_minor' => $amount]);
+    }
+    $this->actingAs($owner)->get('/budgets?period=quarter&anchor=2026-02-01')->assertInertia(fn (Assert $p) => $p
+        ->where('summary.actual_minor', '30000')->where('summary.limit_minor', '40000')->where('budgets.0.actual_minor', '30000')
+        ->where("editor_months.{$food->id}.2026-01.actual_minor", '10000')
+        ->has('budgets.0.transactions', 2)->where('budgets.0.transactions.1.date', '2026-02-01')
+        ->where('summary.outside_minor', '10000')->where('summary.outside_history.11.actual_minor', '3000')
+        ->has('summary.outside.0.transactions', 1)->where('summary.outside.0.transactions.0.date', '2026-01-01')
+        ->where('summary.outside.0.history.11.actual_minor', '3000')->where('summary.coverage_percent', 75));
+    $this->get('/budgets?period=quarter&anchor=2026-04-01')->assertInertia(fn (Assert $p) => $p
+        ->where('budgets.0.history.11.actual_minor', '30000')->where('summary.outside_history.11.actual_minor', '10000'));
 });

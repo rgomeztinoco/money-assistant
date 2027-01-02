@@ -176,3 +176,99 @@ test('old recurring expense bookmarks preserve the selected plan on the new rout
     $this->get('/yearly-payments?plan=17')->assertStatus(301)->assertRedirect('/recurring-expenses?plan=17');
     $this->get('/yearly-payments')->assertRedirect('/recurring-expenses');
 });
+
+test('a weekly budget keeps the scheduled price after matching a different amount and an extra visit', function () {
+    Budget::query()->delete();
+    $input = [...$this->input, 'frequency' => 'weekly', 'first_due_on' => '2026-01-07'];
+    $this->post('/recurring-expenses', $input)->assertSessionHasNoErrors();
+    $plan = RecurringExpense::sole();
+    $this->get('/budgets')->assertInertia(fn (Assert $p) => $p->where('summary.limit_minor', '36000'));
+
+    $visit = $this->charges->create(['occurred_on' => '2026-01-07', 'amount_minor' => 11000]);
+    $this->put(route('yearly_payments.occurrences.update', $plan), ['scheduled_on' => '2026-01-07', 'action' => 'match', 'transaction_id' => $visit->id])->assertSessionHasNoErrors();
+    $this->charges->create(['occurred_on' => '2026-01-09', 'amount_minor' => 9000]);
+    $this->get('/budgets')->assertInertia(fn (Assert $p) => $p
+        ->where('summary.limit_minor', '36000')->where('budgets.0.limit_minor', '36000')
+        ->where('budgets.0.monthly.2026-01.limit_minor', '36000')->where('summary.daily.30.pace_minor', '36000')
+        ->where('summary.actual_minor', '20000')->where('summary.planned_minor', '27000')
+        ->where('summary.available_minor', '-11000')->where('summary.commitments.0.expected_minor', '9000')
+        ->where('summary.commitments.0.amount_minor', '11000'));
+
+    $this->put(route('yearly_payments.update', $plan), [...$input, 'amount' => '100'])->assertSessionHasNoErrors();
+    $this->get('/budgets')->assertInertia(fn (Assert $p) => $p->where('summary.limit_minor', '38000'));
+});
+
+test('linking a differently priced visit to a weekly plan consumes one reservation', function () {
+    Budget::query()->delete();
+    $this->post('/recurring-expenses', [...$this->input, 'frequency' => 'weekly'])->assertSessionHasNoErrors();
+    $visit = $this->charges->create(['amount_minor' => 8000, 'description' => 'Visit']);
+    $this->post(route('transactions.yearly_payment.store', $visit), ['yearly_payment_id' => RecurringExpense::sole()->id])->assertSessionHasNoErrors();
+    $this->get('/budgets')->assertInertia(fn (Assert $p) => $p
+        ->where('summary.limit_minor', '27000')->where('summary.actual_minor', '8000')
+        ->where('summary.planned_minor', '18000')->where('summary.available_minor', '1000'));
+});
+
+test('an extra linked visit does not reopen the bill paid on its due date', function () {
+    Budget::query()->delete();
+    $this->post('/recurring-expenses', [...$this->input, 'frequency' => 'weekly', 'first_due_on' => '2026-01-07'])->assertSessionHasNoErrors();
+    $plan = RecurringExpense::sole();
+    foreach (['2026-01-07', '2026-01-09'] as $date) {
+        $this->charges->create(['occurred_on' => $date, 'recurring_expense_id' => $plan->id]);
+    }
+    $this->get('/budgets')->assertInertia(fn (Assert $p) => $p
+        ->where('summary.limit_minor', '36000')->where('summary.actual_minor', '18000')
+        ->where('summary.planned_minor', '27000')->where('summary.available_minor', '-9000'));
+});
+
+test('a payment one day early keeps its expected amount in the due month and the category history', function () {
+    Budget::query()->delete();
+    $this->travelTo(CarbonImmutable::parse('2026-03-04 16:00 UTC'));
+    $this->post('/recurring-expenses', [...$this->input, 'first_due_on' => '2026-02-01'])->assertSessionHasNoErrors();
+    $this->charges->create(['occurred_on' => '2026-01-31']);
+    $this->get('/budgets?month=2026-01')->assertInertia(fn (Assert $p) => $p
+        ->where('summary.outside_minor', '9000')->where('summary.limit_minor', null)
+        ->where('summary.matched_minor', '9000')->where('summary.expected_minor', '0'));
+    $this->get('/budgets?month=2026-02')->assertInertia(fn (Assert $p) => $p
+        ->where('summary.limit_minor', '9000')->where('summary.actual_minor', '0')->where('summary.planned_minor', '0')
+        ->where('summary.expected_minor', '9000')->where('summary.matched_minor', '0')->has('summary.commitments', 1));
+    $this->get('/budgets?month=2026-03')->assertInertia(fn (Assert $p) => $p
+        ->where('budgets.0.history.11.limit_minor', '9000')->where('budgets.0.history.11.actual_minor', '0'));
+});
+
+test('a late manual match preserves the closed plan and only uses current funds if covered', function (bool $continues) {
+    Budget::query()->delete();
+    $this->travelTo(CarbonImmutable::parse('2026-02-10 16:00 UTC'));
+    $this->post('/recurring-expenses', $this->input + ($continues ? [] : ['ends_on' => '2026-01-31']))->assertSessionHasNoErrors();
+    $plan = RecurringExpense::sole();
+    $this->get('/budgets?month=2026-01')->assertInertia(fn (Assert $p) => $p->where('summary.available_minor', '9000')
+        ->where('summary.planned_minor', '0')->where('summary.unpaid_minor', '9000'));
+    $this->get('/budgets')->assertInertia(fn (Assert $p) => $p->where('summary.planned_minor', $continues ? '18000' : '0')
+        ->where('summary.outside_overdue_minor', $continues ? '0' : '9000'));
+    $charge = $this->charges->create(['occurred_on' => '2026-02-02', 'amount_minor' => 9500]);
+    $this->getJson(route('yearly_payments.matches', [$plan, 'scheduled_on' => '2026-01-15', 'month' => '2026-02']))->assertJsonPath('0.id', $charge->id);
+    $this->put(route('yearly_payments.occurrences.update', $plan), ['scheduled_on' => '2026-01-15', 'action' => 'match', 'manual' => true, 'transaction_id' => $charge->id])->assertSessionHasNoErrors();
+    $this->get('/budgets?month=2026-01')->assertInertia(fn (Assert $p) => $p->where('summary.limit_minor', '9000')
+        ->where('summary.actual_minor', '0')->where('summary.unpaid_minor', '9000')->where('summary.commitments.0.date', '2026-02-02'));
+    $this->get('/budgets')->assertInertia(fn (Assert $p) => $p->where('summary.actual_minor', $continues ? '9500' : '0')
+        ->where('summary.planned_minor', $continues ? '9000' : '0')->where('summary.outside_minor', $continues ? '0' : '9500')
+        ->where('summary.outside_overdue_minor', '0')->where('summary.available_minor', $continues ? '-9500' : null));
+})->with([true, false]);
+
+test('manual search and matching reject unavailable charges and preserve automatic matches', function () {
+    $this->post('/recurring-expenses', [...$this->input, 'first_due_on' => '2025-12-15'])->assertSessionHasNoErrors();
+    $plan = RecurringExpense::sole();
+    $used = $this->charges->create();
+    $voided = $this->charges->create(['voided_at' => now()]);
+    $foreign = $this->charges->create(['user_id' => User::factory()->create()->id]);
+    $usd = $this->charges->usd()->create();
+    $eligible = $this->charges->create(['description' => 'Another description', 'occurred_on' => '2026-01-06']);
+    $search = route('yearly_payments.matches', [$plan, 'scheduled_on' => '2025-12-15', 'month' => '2026-01']);
+    $this->getJson($search)->assertOk()->assertJsonCount(1)->assertJsonPath('0.id', $eligible->id);
+    $url = route('yearly_payments.occurrences.update', $plan);
+    $data = ['scheduled_on' => '2025-12-15', 'action' => 'match', 'manual' => true];
+    foreach ([$used, $voided, $usd] as $charge) {
+        $this->put($url, $data + ['transaction_id' => $charge->id])->assertSessionHasErrors('action');
+    }
+    $this->put($url, $data + ['transaction_id' => $foreign->id])->assertNotFound();
+    $this->actingAs(User::factory()->create())->getJson($search)->assertForbidden();
+});

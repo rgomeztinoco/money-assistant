@@ -53,10 +53,22 @@ An existing purchase paid in installments. Breakdown retains the original Spendi
 A schedule of bills or collections that can be linked to one Debt. A repayment plan uses a first due date and a payment amount, installment count or payoff date. The schedule supplies monthly progress. Legacy monthly targets remain until the owner configures a plan. A missed obligation carries forward. A missed goal leaves the next installment unchanged. Extra payments reduce the balance immediately. The owner can finish earlier, lower the remaining installments or defer the decision.
 
 **Recurring bill**:
-One scheduled payment in a recurring plan. When an ordinary bill moves to a single equivalent date within three days, the match follows it. Otherwise the paid bill stays visible with Undo. Debt-linked installments keep their original scheduled dates and payment allocations.
+One scheduled payment in a recurring plan. When an ordinary bill moves to a single equivalent date within three days, the match follows it. Otherwise the paid bill stays visible with Undo. Debt-linked installments keep their original scheduled dates and payment allocations. Automatic matching uses a three-day window for ordinary bills. A manual match can select another posted month after reviewing the date and amount differences.
 
 **Reservation**:
-The unpaid part of a scheduled outgoing payment. An applicable Category or parent budget limit covers the reservation. Otherwise the payment supplies an automatic allocation. Payment replaces the reservation with budget consumption in the payment period. Available equals the allocation less consumption and outstanding reservations.
+The unpaid part of a scheduled outgoing payment. An applicable Category or parent budget limit covers the reservation. Otherwise the schedule supplies the automatic allocation. Matching a payment replaces the reservation with actual consumption and keeps the expected amount separate. Available equals the allocation less consumption and outstanding reservations.
+
+**Outside budget**:
+Categorized spending without an effective manual, parent or automatic allocation in its payment month. The Outside view groups these amounts by direct Category. Uncategorized spending stays separate until reviewed in Breakdown. Total spending in Budgets adds covered, outside and uncategorized spending, with installments replacing financed purchases.
+
+**Budget performance**:
+Only covered spending counts against limits. This includes extra visits and differences between expected and actual prices. The overall total counts each covered amount once, even with nested limits. A closed period compares actual payments with the original allocation and shows unpaid bills separately. Overdue obligations reserve funds against an applicable current allocation without increasing it. An uncovered obligation appears separately until paid.
+
+**Budget coverage**:
+The percentage of purchases in covered Categories before refunds, including uncategorized purchases in the denominator. Planning shows coverage when there is a budget and a positive purchase total. Coverage is evaluated month by month, including within longer periods.
+
+**Home spending chart**:
+All spending compares cumulative Net Spending with the previous equivalent period. Budgeted uses the selected currency’s covered spending, ideal pace, forecast and limit. The mode lasts for the browser tab’s session.
 
 **Transfer Purpose**:
 The reason for a Transfer: Moved to savings, Card payment, or Other transfer. It determines whether the movement contributes to Moved to Savings without changing its Movement Direction.
