@@ -1130,7 +1130,11 @@ test('agent budget reads match the reporting calendar, parent rollups, proration
     $read()->assertJsonPath('result.structuredContent.today', '2026-08-31')
         ->assertJsonPath('result.structuredContent.period.anchor', '2026-08-01')
         ->assertJsonPath('result.structuredContent.scope', 'budgeted_categories')
-        ->assertJsonPath('result.structuredContent.summary', ['limit_minor' => '31000', 'actual_minor' => '4000', 'available_minor' => '27000', 'planned_minor' => '0', 'remaining_minor' => '27000'])
+        ->assertJsonPath('result.structuredContent.summary.limit_minor', '31000')
+        ->assertJsonPath('result.structuredContent.summary.actual_minor', '4000')
+        ->assertJsonPath('result.structuredContent.summary.available_minor', '27000')
+        ->assertJsonPath('result.structuredContent.summary.coverage_percent', 100)
+        ->assertJsonPath('result.structuredContent.summary.overdue_minor', '0')
         ->assertJsonCount(2, 'result.structuredContent.categories')
         ->assertJsonMissingPath('result.structuredContent.history');
     $read(['category_id' => $lunch->id])->assertJsonPath('result.structuredContent.scope', 'category')
@@ -1138,10 +1142,13 @@ test('agent budget reads match the reporting calendar, parent rollups, proration
         ->assertJsonPath('result.structuredContent.categories.0.path', 'Food > Lunch')
         ->assertJsonPath('result.structuredContent.summary.remaining_minor', '2200')
         ->assertJsonCount(12, 'result.structuredContent.history')
-        ->assertJsonPath('result.structuredContent.history.11.actual_minor', '500')
+        ->assertJsonPath('result.structuredContent.history.11.actual_minor', '0')
         ->assertJsonPath('result.structuredContent.history.11.limit_minor', null);
-    $read(['currency' => 'USD'])->assertJsonPath('result.structuredContent.scope', 'active_categories')
-        ->assertJsonPath('result.structuredContent.summary.actual_minor', '100');
+    $read(['currency' => 'USD'])->assertJsonPath('result.structuredContent.scope', 'budgeted_categories')
+        ->assertJsonPath('result.structuredContent.summary.actual_minor', '0')
+        ->assertJsonPath('result.structuredContent.summary.outside_minor', '100')
+        ->assertJsonPath('result.structuredContent.outside.0.category_id', $lunch->id)
+        ->assertJsonCount(12, 'result.structuredContent.outside_history');
     $read(['period' => 'week', 'anchor' => '2026-08-20'])->assertJsonPath('result.structuredContent.summary.limit_minor', '7000');
     $read(['period' => 'custom', 'date_from' => '2026-08-31', 'date_to' => '2026-09-03'])
         ->assertJsonPath('result.structuredContent.summary.limit_minor', '4100')

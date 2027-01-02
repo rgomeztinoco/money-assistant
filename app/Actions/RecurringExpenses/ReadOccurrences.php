@@ -15,6 +15,31 @@ final class ReadOccurrences
 {
     public function __construct(private MerchantNormalizer $normalizer, private DebtInstallments $installments, private MatchInstallments $matcher) {}
 
+    public function manualMatches(RecurringExpense $plan, array $bill, array $bills, string $month): array
+    {
+        if (! $plan->is_active || in_array($bill['status'], ['paid', 'missed'], true)) {
+            return [];
+        }
+        $used = array_filter(array_column($bills, 'transaction_id'));
+        if ($plan->debt_id) {
+            $bill['candidates'] = [];
+            $charges = $this->matcher->candidates($plan, [$bill], $month)[0]['candidates'];
+
+            return array_values(array_filter($charges, fn ($charge) => ! in_array($charge['id'], $used, true)));
+        }
+        $start = CarbonImmutable::parse($month.'-01');
+
+        return Transaction::query()->where('user_id', $plan->user_id)->where('currency', $plan->currency)
+            ->where('kind', TransactionKind::Spending)->whereNull('voided_at')
+            ->whereBetween('occurred_on', [$start->toDateString(), min($start->endOfMonth()->toDateString(), now(config('app.reporting_timezone'))->toDateString())])
+            ->where(fn ($q) => $q->whereNull('recurring_expense_id')->orWhere('recurring_expense_id', $plan->id))
+            ->whereDoesntHave('debtEntry')->whereDoesntHave('receiptBreakdown')
+            ->whereNotIn('id', Debt::where('user_id', $plan->user_id)->whereNotNull('purchase_id')->select('purchase_id'))
+            ->whereNotIn('id', RecurringExpenseOccurrence::whereNotNull('transaction_id')->select('transaction_id'))
+            ->whereNotIn('id', $used)->latest('occurred_on')->get(['id', 'description', 'amount_minor', 'occurred_on'])
+            ->map(fn ($charge) => ['id' => $charge->id, 'description' => $charge->description, 'amount_minor' => (string) $charge->amount_minor, 'date' => $charge->occurred_on->toDateString()])->all();
+    }
+
     public function handle(User $owner, CarbonImmutable $through, bool $withChoices = false): array
     {
         $plans = RecurringExpense::query()->whereBelongsTo($owner, 'owner')
@@ -69,10 +94,18 @@ final class ReadOccurrences
                     ->orWhereIn('id', array_filter(array_column($bills, 'transaction_id')));
             })->orderByDesc('occurred_on')->get(['id', 'description', 'currency', 'amount_minor', 'occurred_on', 'recurring_expense_id'])->keyBy('id');
         $reserved = RecurringExpenseOccurrence::query()->whereIn('transaction_id', $charges->modelKeys())->pluck('transaction_id')->flip();
-        $byMerchant = [];
+        $byMerchant = $byPlan = [];
         foreach ($charges as $charge) {
+            if ($reserved->has($charge->id)) {
+                continue;
+            }
+            if ($charge->recurring_expense_id) {
+                $byPlan[$charge->recurring_expense_id][] = $charge;
+
+                continue;
+            }
             $key = $this->normalizer->normalizeOrNull($charge->description);
-            if ($key !== null && ! $reserved->has($charge->id)) {
+            if ($key !== null) {
                 $byMerchant[$key][] = $charge;
             }
         }
@@ -91,8 +124,8 @@ final class ReadOccurrences
                 continue;
             }
             $key = $this->normalizer->normalizeOrNull($bill['merchant']);
-            foreach ($byMerchant[$key] ?? [] as $charge) {
-                if ($charge->currency->value !== $bill['currency'] || ($charge->recurring_expense_id && $charge->recurring_expense_id !== $bill['plan_id']) || $due->diffInDays($charge->occurred_on, absolute: true) > Schedule::MATCH_WINDOW_DAYS) {
+            foreach (array_merge($byPlan[$bill['plan_id']] ?? [], $byMerchant[$key] ?? []) as $charge) {
+                if ($charge->currency->value !== $bill['currency'] || $due->diffInDays($charge->occurred_on, absolute: true) > Schedule::MATCH_WINDOW_DAYS) {
                     continue;
                 }
                 $claims[$charge->id] = ($claims[$charge->id] ?? 0) + 1;
@@ -106,8 +139,17 @@ final class ReadOccurrences
             if ($id && ! $charges->has($id)) {
                 $id = null;
             }
-            if (! $id && ! $bill['manual_only'] && count($ids) === 1 && $claims[$ids[0]] === 1 && (string) $charges[$ids[0]]->amount_minor === $bill['amount_minor']) {
-                $id = $ids[0];
+            if (! $id && ! $bill['manual_only'] && $ids) {
+                $linked = array_values(array_filter($ids, fn ($candidate) => $charges[$candidate]->recurring_expense_id === $bill['plan_id']));
+                $candidates = $linked ?: $ids;
+                if (count($linked) > 1) {
+                    $onDate = array_values(array_filter($candidates, fn ($candidate) => $charges[$candidate]->occurred_on->toDateString() === $bill['due_on']));
+                    $candidates = $onDate ?: $candidates;
+                }
+                $candidate = $candidates[0];
+                if (count($candidates) === 1 && $claims[$candidate] === 1 && ($linked || (string) $charges[$candidate]->amount_minor === $bill['amount_minor'])) {
+                    $id = $candidate;
+                }
             }
             $paid = $id ? $charges->get($id) : null;
             if ((! $bill['active'] || $bill['due_on'] > $through->toDateString()) && ! $paid) {

@@ -21,7 +21,7 @@ final class MatchInstallments
 {
     public function __construct(private MerchantNormalizer $normalizer, private DebtInstallments $installments) {}
 
-    public function candidates(RecurringExpense $plan, array $rows): array
+    public function candidates(RecurringExpense $plan, array $rows, ?string $manualMonth = null): array
     {
         if (! $rows || ! $plan->is_active || $plan->payment_method === 'manual') {
             return $rows;
@@ -32,10 +32,11 @@ final class MatchInstallments
         $merchant = $this->normalizer->normalizeOrNull($plan->merchant ?? $plan->name);
         $today = CarbonImmutable::now(config('app.reporting_timezone'));
         $window = $card ? 31 : 3;
+        $from = $manualMonth ? $manualMonth.'-01' : CarbonImmutable::parse(min(array_column($rows, 'due_on')))->subDays($window)->toDateString();
         $charges = Transaction::where('user_id', $plan->user_id)->whereNull('voided_at')->where('currency', $plan->currency)
             ->where('direction', $incoming ? MovementDirection::Credit : MovementDirection::Debit)
             ->where('kind', $card ? TransactionKind::Transfer : ($incoming ? TransactionKind::Income : TransactionKind::Spending))
-            ->whereBetween('occurred_on', [max($plan->debt->opened_on->toDateString(), CarbonImmutable::parse(min(array_column($rows, 'due_on')))->subDays($window)->toDateString()), $today->toDateString()])
+            ->whereBetween('occurred_on', [max($plan->debt->opened_on->toDateString(), $from), $manualMonth ? min($today->toDateString(), CarbonImmutable::parse($from)->endOfMonth()->toDateString()) : $today->toDateString()])
             ->where(fn ($q) => $q->whereDoesntHave('debtEntry')->orWhereIn('id', $detached))->whereDoesntHave('receiptBreakdown')->whereDoesntHave('linkedRefunds')
             ->whereNotIn('id', Debt::where('user_id', $plan->user_id)->whereNotNull('purchase_id')->select('purchase_id'))
             ->whereNotIn('id', RecurringExpenseOccurrence::whereNotNull('transaction_id')
@@ -44,7 +45,7 @@ final class MatchInstallments
                 ->select('transaction_id'))
             ->where(fn ($q) => $q->whereNull('recurring_expense_id')->orWhere('recurring_expense_id', $plan->id))
             ->when($card, fn ($q) => $q->where('transfer_purpose', TransferPurpose::CardPayment))
-            ->get()->filter(fn ($t) => $card ? (! $plan->card_label || $t->instrument_label === $plan->card_label) : ($merchant && $this->normalizer->normalizeOrNull($t->description) === $merchant));
+            ->get()->filter(fn ($t) => $card ? (! $plan->card_label || $t->instrument_label === $plan->card_label) : ($manualMonth || $merchant && $this->normalizer->normalizeOrNull($t->description) === $merchant));
         $used = $card ? DebtEntry::whereIn('card_payment_id', $charges->modelKeys())->groupBy('card_payment_id')->selectRaw('card_payment_id, sum(amount_minor) as used')->pluck('used', 'card_payment_id') : [];
         foreach ($rows as &$row) {
             if ($row['outstanding_minor'] === '0') {
@@ -52,7 +53,7 @@ final class MatchInstallments
             }
             foreach ($charges as $charge) {
                 $amount = $charge->amount_minor - ($used[$charge->id] ?? 0);
-                if ($amount > 0 && abs($charge->occurred_on->diffInDays($row['due_on'])) <= $window) {
+                if ($amount > 0 && ($manualMonth || abs($charge->occurred_on->diffInDays($row['due_on'])) <= $window)) {
                     $row['candidates'][] = ['id' => $charge->id, 'description' => $charge->description, 'date' => $charge->occurred_on->toDateString(), 'amount_minor' => (string) $amount];
                 }
             }

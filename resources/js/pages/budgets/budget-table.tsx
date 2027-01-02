@@ -20,7 +20,7 @@ import { formatMinorUnits } from '@/lib/format-minor-units';
 import { cn } from '@/lib/utils';
 import type { Currency } from '@/types';
 import { BudgetProgress } from './budget-details';
-import type { Budget, CategoryReport } from './index';
+import type { Budget } from './index';
 
 function BudgetRow({
     budget,
@@ -68,7 +68,10 @@ function BudgetRow({
                                 : budget.category.path}
                         </button>
                         {budget.id < 0 && (
-                            <Badge variant="outline">
+                            <Badge
+                                variant="outline"
+                                className="max-w-full whitespace-normal"
+                            >
                                 From recurring payments
                             </Badge>
                         )}
@@ -142,59 +145,40 @@ function BudgetRow({
 
 export function BudgetTable({
     budgets,
-    unbudgeted,
     currency,
     selectedId,
     onSelect,
     onEdit,
     onRemove,
-    onAdd,
 }: {
     budgets: Budget[];
-    unbudgeted: CategoryReport[];
     currency: Currency;
     selectedId: number | null;
     onSelect: (id: number) => void;
     onEdit: (budget: Budget) => void;
     onRemove: (budget: Budget) => void;
-    onAdd: (id: number) => void;
 }) {
     const visibleIds = new Set(budgets.map((budget) => budget.id));
-    const starting = budgets.length === 0;
 
     return (
         <div
             className="min-h-0 flex-1 overflow-auto [&>[data-slot=table-container]]:overflow-visible"
             data-test="budget-scroll"
         >
-            <Table
-                className="table-fixed"
-                aria-label={
-                    starting ? 'Spending by category' : 'Category budgets'
-                }
-            >
+            <Table className="table-fixed" aria-label="Category budgets">
                 <TableHeader className="sticky top-0 z-10 bg-card">
                     <TableRow>
                         <TableHead className="pl-4">Category</TableHead>
-                        <TableHead
-                            className={cn(
-                                'w-24 text-right',
-                                starting ? 'sm:w-36' : 'hidden sm:table-cell',
-                            )}
-                        >
-                            Budget used
+                        <TableHead className="hidden w-24 text-right sm:table-cell">
+                            Spent
                         </TableHead>
-                        {!starting && (
-                            <>
-                                <TableHead className="hidden w-24 text-right sm:table-cell">
-                                    Limit
-                                </TableHead>
-                                <TableHead className="w-24 text-right sm:w-28">
-                                    Remaining
-                                </TableHead>
-                            </>
-                        )}
-                        <TableHead className={starting ? 'w-28' : 'w-14'}>
+                        <TableHead className="hidden w-24 text-right sm:table-cell">
+                            Limit
+                        </TableHead>
+                        <TableHead className="w-24 text-right sm:w-28">
+                            Remaining
+                        </TableHead>
+                        <TableHead className="w-14">
                             <span className="sr-only">Actions</span>
                         </TableHead>
                     </TableRow>
@@ -215,82 +199,6 @@ export function BudgetTable({
                             onRemove={() => onRemove(budget)}
                         />
                     ))}
-                    {!starting && unbudgeted.length > 0 && (
-                        <TableRow>
-                            <TableCell
-                                colSpan={5}
-                                className="bg-muted/50 pl-4 type-meta"
-                            >
-                                Without a limit
-                            </TableCell>
-                        </TableRow>
-                    )}
-                    {unbudgeted.map(
-                        ({ category, actual_minor, uncovered_minor }) => (
-                            <TableRow
-                                key={category.id}
-                                data-state={
-                                    selectedId === category.id
-                                        ? 'selected'
-                                        : undefined
-                                }
-                            >
-                                <TableCell className="pl-4 font-medium wrap-anywhere whitespace-normal">
-                                    <button
-                                        type="button"
-                                        className="cursor-pointer text-left underline-offset-4 hover:underline"
-                                        aria-label={`Show budget for ${category.path}`}
-                                        aria-pressed={
-                                            selectedId === category.id
-                                        }
-                                        onClick={() => onSelect(category.id)}
-                                    >
-                                        {category.path}
-                                    </button>
-                                    {uncovered_minor !== undefined &&
-                                        uncovered_minor !== actual_minor && (
-                                            <div className="type-meta">
-                                                {formatMinorUnits(
-                                                    uncovered_minor ?? '0',
-                                                    currency,
-                                                )}{' '}
-                                                uncovered
-                                            </div>
-                                        )}
-                                    {!starting && (
-                                        <div className="type-meta tabular-nums sm:hidden">
-                                            {formatMinorUnits(
-                                                actual_minor,
-                                                currency,
-                                            )}{' '}
-                                            spent
-                                        </div>
-                                    )}
-                                </TableCell>
-                                <TableCell
-                                    className={cn(
-                                        'text-right wrap-anywhere whitespace-normal tabular-nums',
-                                        !starting && 'hidden sm:table-cell',
-                                    )}
-                                >
-                                    {formatMinorUnits(actual_minor, currency)}
-                                </TableCell>
-                                <TableCell
-                                    colSpan={starting ? 1 : 3}
-                                    className="pr-4 text-right"
-                                >
-                                    <Button
-                                        variant="outline"
-                                        size="sm"
-                                        aria-label={`Set limit for ${category.path}`}
-                                        onClick={() => onAdd(category.id)}
-                                    >
-                                        Set limit
-                                    </Button>
-                                </TableCell>
-                            </TableRow>
-                        ),
-                    )}
                 </TableBody>
             </Table>
         </div>

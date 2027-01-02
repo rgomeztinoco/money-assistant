@@ -13,21 +13,28 @@ final class BudgetSeries
 
     private array $automatic = [];
 
+    private array $monthlySpending = [];
+
+    public function hasManualLimit(string $month): bool
+    {
+        return isset($this->limits[$month]);
+    }
+
     public function includeCommitment(array $item, bool $automatic): void
     {
         $this->commitments[] = $item;
         if ($automatic) {
-            $date = $item['date'];
-            $this->automatic[$date] = ($this->automatic[$date] ?? ExactInteger::from(0))->add(ExactInteger::from($item['amount_minor']));
+            $date = $item['budget_date'];
+            $this->automatic[$date] = ($this->automatic[$date] ?? ExactInteger::from(0))->add(ExactInteger::from($item['expected_minor']));
         }
     }
 
-    public function editorMonths(array $months): array
+    public function editorMonths(array $months, CarbonImmutable $today): array
     {
         $data = [];
         foreach ($months as $month) {
             $first = CarbonImmutable::parse($month.'-01');
-            $data[$month] = ['actual_minor' => $this->spent($first, $first->endOfMonth())?->value() ?? '0', 'commitments' => array_values(array_filter($this->commitments, fn ($c) => str_starts_with($c['date'], $month)))];
+            $data[$month] = ['closed' => $first->endOfMonth() < $today, 'actual_minor' => isset($this->monthlySpending[$month]) ? $this->monthlySpending[$month]->value() : '0', 'commitments' => array_values(array_filter($this->commitments, fn ($c) => str_starts_with($c['date'], $month)))];
         }
 
         return $data;
@@ -56,6 +63,11 @@ final class BudgetSeries
         $this->limits[$month][] = ExactInteger::from($amount);
     }
 
+    public function includeEditorSpending(string $month, ExactInteger $amount): void
+    {
+        $this->monthlySpending[$month] = ($this->monthlySpending[$month] ?? ExactInteger::from(0))->add($amount);
+    }
+
     public function spend(string $date, ExactInteger $amount, bool $recurring): void
     {
         if ($recurring) {
@@ -64,7 +76,7 @@ final class BudgetSeries
         $this->spending[$date] = ($this->spending[$date] ?? ExactInteger::from(0))->add($amount);
     }
 
-    private function spent(CarbonImmutable $from, CarbonImmutable $to): ?ExactInteger
+    public function spent(CarbonImmutable $from, CarbonImmutable $to): ?ExactInteger
     {
         $start = $from->toDateString();
         $end = $to->toDateString();
@@ -134,9 +146,30 @@ final class BudgetSeries
     public function report(ReportingPeriod $period, CarbonImmutable $today): array
     {
         $limit = $this->limit($period->dateFrom, $period->dateTo);
-        $items = array_values(array_filter($this->commitments, fn ($c) => $c['date'] >= $period->dateFrom->toDateString() && $c['date'] <= $period->dateTo->toDateString()));
+        $inPeriod = fn (string $date) => $date >= $period->dateFrom->toDateString() && $date <= $period->dateTo->toDateString();
+        $items = [];
+        $closed = $period->dateTo->toDateString() < $today->toDateString();
+        $expected = $matched = $unpaid = ExactInteger::from(0);
+        foreach ($this->commitments as $item) {
+            $scheduled = $inPeriod($item['budget_date']);
+            $posted = $inPeriod($item['date']);
+            if ($scheduled) {
+                $expected = $expected->add(ExactInteger::from($item['expected_minor']));
+                if ($closed && ($item['status'] !== 'paid' || $item['date'] > $period->dateTo->toDateString())) {
+                    $unpaid = $unpaid->add(ExactInteger::from($item['expected_minor']));
+                    $item['unpaid_at_close'] = true;
+                }
+            }
+            if ($posted && $item['status'] === 'paid') {
+                $matched = $matched->add(ExactInteger::from($item['amount_minor']));
+            }
+            if ($posted || ($scheduled && $item['status'] === 'paid')) {
+                $items[] = $item;
+            }
+        }
+        $payments = ['unpaid_minor' => $unpaid->value(), 'commitments' => $items, 'expected_minor' => $expected->value(), 'matched_minor' => $matched->value()];
         if (! $this->planned && $limit === null && $this->spent($period->dateFrom, $period->dateTo) === null) {
-            return ['commitments' => $items, 'overdue_minor' => '0', 'planned_minor' => '0', 'available_minor' => null, 'recurring_paid_minor' => '0', 'limit_minor' => null, 'actual_minor' => '0', 'remaining_minor' => null, 'daily' => []];
+            return [...$payments, 'overdue_minor' => '0', 'planned_minor' => '0', 'available_minor' => null, 'recurring_paid_minor' => '0', 'limit_minor' => null, 'actual_minor' => '0', 'remaining_minor' => null, 'daily' => []];
         }
 
         $planned = $paid = $spent = $pace = $zero = ExactInteger::from(0);
@@ -146,7 +179,9 @@ final class BudgetSeries
             $to = $from->endOfMonth()->min($period->dateTo);
             for ($day = $from; $day <= $to; $day = $day->addDay()) {
                 $date = $day->toDateString();
-                $planned = $planned->add($this->planned[$date] ?? $zero);
+                if (! $closed) {
+                    $planned = $planned->add($this->planned[$date] ?? $zero);
+                }
                 $paid = $paid->add($this->recurringPaid[$date] ?? $zero);
                 $spent = $spent->add($this->spending[$date] ?? $zero);
                 $base = $base->add($this->automatic[$date] ?? $zero);
@@ -160,7 +195,7 @@ final class BudgetSeries
         }
 
         return [
-            'commitments' => $items, 'limit_minor' => $limit?->value(),
+            ...$payments, 'limit_minor' => $limit?->value(),
             'actual_minor' => $spent->value(),
             'available_minor' => $limit?->subtract($spent)->subtract($planned)->value(),
             'recurring_paid_minor' => $paid->value(),

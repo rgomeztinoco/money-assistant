@@ -15,6 +15,7 @@ final class RecurringOccurrenceController extends Controller
         $data = $request->validate([
             'scheduled_on' => ['required', 'date_format:Y-m-d'],
             'action' => ['required', 'in:skip,reschedule,match,undo,confirm'],
+            'manual' => ['sometimes', 'boolean'],
             'transaction_id' => ['required_if:action,match', 'nullable', 'integer'],
             'interest_minor' => ['nullable', 'integer', 'min:0', 'max:'.PHP_INT_MAX],
             'paid_minor' => ['nullable', 'integer', 'min:1'],

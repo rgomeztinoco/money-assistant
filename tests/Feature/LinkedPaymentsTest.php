@@ -51,12 +51,12 @@ test('recording a unique direct charge links the plan and undo removes its debt 
 test('a financed purchase affects spending once and the confirmed card portion consumes its reservation', function () {
     $purchase = Transaction::factory()->for($this->owner, 'owner')->spending()->pen()->create(['occurred_on' => '2028-02-10', 'amount_minor' => 36000]);
     $this->post('/debts', [...$this->loan, 'purchase_id' => $purchase->id, 'repayment_mode' => 'financed', 'payment_method' => 'card', 'plan_mode' => 'count', 'installment_count' => 3, 'first_due_on' => '2028-03-12'])->assertSessionHasNoErrors();
-    $this->get('/budgets?month=2028-02')->assertInertia(fn (Assert $p) => $p->where('summary.actual_minor', '0'));
+    $this->get('/budgets?month=2028-02')->assertInertia(fn (Assert $p) => $p->where('summary.actual_minor', '0')->where('summary.financed_minor', '36000')->where('summary.net_spending_minor', '36000'));
     $this->get('/budgets')->assertInertia(fn (Assert $p) => $p->where('summary.planned_minor', '12000'));
     $transfer = Transaction::factory()->for($this->owner, 'owner')->pen()->create(['kind' => 'transfer', 'direction' => 'debit', 'transfer_purpose' => 'card_payment', 'amount_minor' => 57000, 'occurred_on' => '2028-03-12']);
     $this->put(route('yearly_payments.occurrences.update', RecurringExpense::sole()), ['scheduled_on' => '2028-03-12', 'transaction_id' => $transfer->id, 'interest_minor' => 225, 'action' => 'match'])->assertSessionHasNoErrors();
     $this->assertDatabaseHas('debt_entries', ['card_payment_id' => $transfer->id, 'interest_minor' => 225, 'principal_minor' => 11775, 'split_known' => true]);
-    $this->get('/budgets')->assertInertia(fn (Assert $p) => $p->where('summary.planned_minor', '0')->where('summary.actual_minor', '12000')->where('summary.available_minor', '0'));
+    $this->get('/budgets')->assertInertia(fn (Assert $p) => $p->where('summary.planned_minor', '0')->where('summary.actual_minor', '12000')->where('summary.available_minor', '0')->where('summary.installments_minor', '12000')->where('summary.net_spending_minor', '0'));
     $this->get('/breakdown?period=month&anchor=2028-03-01')->assertInertia(fn (Assert $p) => $p->where('summary.PEN.net_spending_minor', '0')->where('summary.PEN.debt_payments_made_minor', '12000'));
     $this->get('/debts/'.Debt::sole()->id)->assertInertia(fn (Assert $p) => $p->where('debt.balance_minor', '24000'));
 });
@@ -81,12 +81,12 @@ test('a manual parent limit includes the child reservations only once and an end
     $this->get('/recurring-expenses')->assertInertia(fn (Assert $p) => $p->has('occurrences', 2));
 });
 
-test('one early payment covers multiple dates in its payment month and undo restores every reservation', function () {
+test('one early payment keeps the scheduled allocations in their due months and undo restores every reservation', function () {
     $this->post('/debts', [...$this->loan, 'plan_mode' => 'date', 'first_due_on' => '2028-04-30', 'payoff_on' => '2028-06-30'])->assertSessionHasNoErrors();
     $url = route('yearly_payments.occurrences.update', RecurringExpense::sole());
     $this->put($url, ['scheduled_on' => '2028-04-30', 'action' => 'confirm', 'paid_on' => '2028-03-11', 'paid_minor' => '18000', 'cover_next' => true])->assertSessionHasNoErrors();
-    $this->get('/budgets')->assertInertia(fn (Assert $p) => $p->where('summary.actual_minor', '18000')->where('summary.limit_minor', '18000')->where('summary.planned_minor', '0')->has('summary.commitments', 2));
-    $this->get('/budgets?month=2028-05')->assertInertia(fn (Assert $p) => $p->where('summary.planned_minor', '6000'));
+    $this->get('/budgets')->assertInertia(fn (Assert $p) => $p->where('summary.actual_minor', '0')->where('summary.outside_minor', '18000')->where('summary.limit_minor', null)->where('summary.planned_minor', '0')->has('summary.commitments', 2));
+    $this->get('/budgets?month=2028-05')->assertInertia(fn (Assert $p) => $p->where('summary.planned_minor', '6000')->where('summary.limit_minor', '12000'));
     $this->put($url, ['scheduled_on' => '2028-04-30', 'action' => 'undo'])->assertSessionHasNoErrors();
     $this->get('/budgets?month=2028-04')->assertInertia(fn (Assert $p) => $p->where('summary.planned_minor', '12000'));
     expect(Debt::sole()->balance()->value())->toBe('36000');

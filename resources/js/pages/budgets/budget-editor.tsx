@@ -88,7 +88,9 @@ export function BudgetEditor({
     options: CategoryPickerOption[];
     onClose: () => void;
 }) {
-    const [month, setMonth] = useState(initialMonth(budget, defaultMonth));
+    const [month, setMonth] = useState(
+        categoryId ? defaultMonth : initialMonth(budget, defaultMonth),
+    );
     const effective = budget?.monthly[month];
     const [category, setCategory] = useState(
         String(budget?.category.id ?? categoryId ?? ''),
@@ -97,11 +99,14 @@ export function BudgetEditor({
     const report = editorMonths[Number(category)]?.[month];
     const items = report?.commitments ?? [];
     const spent = BigInt(report?.actual_minor ?? 0);
-    const reserved = items.reduce(
-        (sum, item) =>
-            sum + (item.status === 'paid' ? 0n : BigInt(item.amount_minor)),
-        0n,
-    );
+    const reserved = report?.closed
+        ? 0n
+        : items.reduce(
+              (sum, item) =>
+                  sum +
+                  (item.status === 'paid' ? 0n : BigInt(item.amount_minor)),
+              0n,
+          );
     const committed = spent + reserved;
     const amount =
         draft ??

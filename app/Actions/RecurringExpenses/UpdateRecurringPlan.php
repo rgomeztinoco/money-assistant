@@ -80,15 +80,19 @@ final class UpdateRecurringPlan
             $payment = $this->lockedPlan($owner, $plan);
             $action = $data['action'];
             if ($action === 'match') {
-                Transaction::query()->whereBelongsTo($owner, 'owner')->whereKey($data['transaction_id'])->lockForUpdate()->firstOrFail();
+                $charge = Transaction::query()->whereBelongsTo($owner, 'owner')->whereKey($data['transaction_id'])->lockForUpdate()->firstOrFail();
             }
             $through = CarbonImmutable::now(config('app.reporting_timezone'))->addDays(90);
-            $bill = collect($this->occurrences->handle($owner, $through, true))
+            $bills = $this->occurrences->handle($owner, $through, true);
+            $bill = collect($bills)
                 ->where('plan_id', $payment->id)
                 ->firstWhere('scheduled_on', $data['scheduled_on']);
 
             if (! $bill) {
                 throw ValidationException::withMessages(['action' => 'This bill or charge has changed. Refresh and try again.']);
+            }
+            if (isset($charge) && ($data['manual'] ?? false)) {
+                $bill['candidates'] = $this->occurrences->manualMatches($payment, $bill, $bills, $charge->occurred_on->format('Y-m'));
             }
             $validMatch = $action === 'match' && in_array((int) $data['transaction_id'], array_column($bill['candidates'], 'id'), true);
             if (isset($bill['debt_id'])) {
@@ -142,14 +146,24 @@ final class UpdateRecurringPlan
         $matches = [];
         $today = CarbonImmutable::now(config('app.reporting_timezone'));
         foreach ($this->occurrences->handle($owner, $today) as $bill) {
-            if ($bill['plan_id'] !== $payment->id || ! $bill['transaction_id']) {
+            if ($bill['plan_id'] !== $payment->id) {
+                continue;
+            }
+            if (! $bill['transaction_id']) {
+                if ($bill['status'] === 'overdue' && $payment->isDirty('amount_minor') && ! $payment->isDirty(['frequency', 'first_due_on', 'due_month_day', 'currency'])) {
+                    RecurringExpenseOccurrence::query()->updateOrCreate([
+                        'recurring_expense_id' => $payment->id,
+                        'scheduled_on' => $bill['scheduled_on'],
+                    ], ['amount_minor' => $bill['amount_minor']]);
+                }
+
                 continue;
             }
 
             $match = RecurringExpenseOccurrence::query()->updateOrCreate([
                 'recurring_expense_id' => $payment->id,
                 'scheduled_on' => $bill['scheduled_on'],
-            ], ['transaction_id' => $bill['transaction_id']]);
+            ], ['transaction_id' => $bill['transaction_id'], 'amount_minor' => $bill['amount_minor']]);
 
             if ($bill['currency'] === $payment->currency->value) {
                 $matches[$bill['scheduled_on']] = $match;

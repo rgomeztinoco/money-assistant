@@ -13,6 +13,8 @@ import {
 } from '@/lib/format-minor-units';
 import type { Occurrence } from '@/types/yearly-payment';
 
+import { MatchCharge } from './match-charge';
+
 function Bill({ bill }: { bill: Occurrence }) {
     const [charge, setCharge] = useState(
         minorUnitsToCurrencyUnits(bill.amount_minor),
@@ -22,6 +24,9 @@ function Bill({ bill }: { bill: Occurrence }) {
     );
     const [interest, setInterest] = useState('');
     const [cover, setCover] = useState(false);
+    const [review, setReview] = useState<
+        Occurrence['candidates'][number] | null | undefined
+    >(undefined);
     const [editing, setEditing] = useState(false);
     const form = useForm({
         scheduled_on: bill.scheduled_on,
@@ -49,6 +54,7 @@ function Bill({ bill }: { bill: Occurrence }) {
         form.transform((data) => ({
             ...data,
             action,
+            manual: review === null,
             cover_next: cover,
             interest_minor: ['match', 'confirm'].includes(action)
                 ? part?.toString()
@@ -66,7 +72,10 @@ function Bill({ bill }: { bill: Occurrence }) {
         }));
         form.put(update.url(bill.plan_id), {
             preserveScroll: true,
-            onSuccess: () => setEditing(false),
+            onSuccess: () => {
+                setEditing(false);
+                setReview(undefined);
+            },
         });
     }
 
@@ -96,12 +105,23 @@ function Bill({ bill }: { bill: Occurrence }) {
                         )}
                     </div>
                 </div>
-                <p className="text-right font-medium tabular-nums">
+                <div className="text-right font-medium tabular-nums">
                     {formatMinorUnits(
                         bill.paid_minor ?? bill.amount_minor,
                         bill.currency,
                     )}
-                </p>
+                    {bill.status === 'paid' &&
+                        bill.paid_minor !== null &&
+                        bill.paid_minor !== bill.amount_minor && (
+                            <p className="type-meta">
+                                Expected{' '}
+                                {formatMinorUnits(
+                                    bill.amount_minor,
+                                    bill.currency,
+                                )}
+                            </p>
+                        )}
+                </div>
             </div>
             {bill.debt_id &&
                 bill.status !== 'paid' &&
@@ -189,7 +209,7 @@ function Bill({ bill }: { bill: Occurrence }) {
                             (bill.payment_method === 'card' &&
                                 (currencyUnitsToMinorUnits(paid) ?? 0n) <= 0n)
                         }
-                        onClick={() => save('match', charge.id)}
+                        onClick={() => setReview(charge)}
                     >
                         {bill.payment_method === 'card'
                             ? 'Confirm card portion'
@@ -263,6 +283,32 @@ function Bill({ bill }: { bill: Occurrence }) {
                     </>
                 )}
             </div>
+            {!['paid', 'missed'].includes(bill.status) &&
+                bill.payment_method !== 'manual' &&
+                !editing && (
+                    <Button
+                        size="sm"
+                        variant="link"
+                        className="justify-self-start px-0"
+                        onClick={() => {
+                            form.clearErrors();
+                            setReview(null);
+                        }}
+                    >
+                        Find a transaction
+                    </Button>
+                )}
+            {review !== undefined && (
+                <MatchCharge
+                    bill={bill}
+                    initial={review}
+                    portion={currencyUnitsToMinorUnits(paid)}
+                    processing={form.processing}
+                    error={Object.values(form.errors)[0]}
+                    onClose={() => setReview(undefined)}
+                    onConfirm={(id) => save('match', id)}
+                />
+            )}
             <InputError message={Object.values(form.errors)[0]} />
         </li>
     );
